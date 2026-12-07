@@ -6,6 +6,7 @@ const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: tr
 
 const DEFAULT_CATS = [
   ["Unterricht", "#2563eb", true],
+  ["Verfügung (Vertretungsbereitschaft)", "#0284c7"],
   ["Vor- und Nachbereitung", "#0891b2"],
   ["Korrektur und Bewertung", "#7c3aed"],
   ["Konferenzen und Dienstbesprechungen", "#d97706"],
@@ -106,7 +107,7 @@ async function loadSettings() {
   if (!data) {
     const ins = await sb.from("settings").insert({
       target_model: "jahr", weekly_target_hours: 40,
-      params: { annual_hours: 1770, ferien: DEFAULT_FERIEN, untis_map: {}, regelstunden: 24.5, anrechnung: 0 },
+      params: { annual_hours: 1770, ferien: DEFAULT_FERIEN, untis_map: { Vfg: "Verfügung (Vertretungsbereitschaft)" }, regelstunden: 24.5, anrechnung: 0 },
     }).select().single();
     if (ins.error) throw ins.error;
     data = ins.data;
@@ -506,7 +507,7 @@ async function renderSettings() {
     <div class="card">
       <h3>WebUntis</h3>
       <label>Persönlicher iCal-Link (WebUntis → Profil → Freigaben)<input type="password" id="s-untis" value="${esc(st.untis_ical_url ?? "")}" placeholder="https://…webuntis.com/WebUntis/ical_export?…" autocomplete="off"></label>
-      <label style="margin-top:.6rem">Fach → Tätigkeit (je Zeile „Kürzel = Tätigkeit“, sonst: Unterricht; ohne Fach: Aufsichten)<textarea id="s-map" placeholder="Vfg = Jahrgangsleitung&#10;TZ Jg. 5-8 = Konferenzen und Dienstbesprechungen">${esc(mapText)}</textarea></label>
+      <label style="margin-top:.6rem">Fach → Tätigkeit (je Zeile „Kürzel = Tätigkeit“; nicht genannte Kürzel wie TZ = Trainingszeit oder LZ = Lesezeit zählen als Unterricht; ohne Fach: Aufsichten)<textarea id="s-map" placeholder="Vfg = Verfügung (Vertretungsbereitschaft)">${esc(mapText)}</textarea></label>
       <p class="small muted">Letzter Abgleich: ${st.untis_last_sync ? new Date(st.untis_last_sync).toLocaleString("de-DE") : "noch nie"} · Abgleich automatisch beim Öffnen (alle 6 h). Vergangene Stunden außerhalb des Feeds bleiben eingefroren; fehlt eine Stunde im Feed, wird sie als Ausfall markiert.</p>
       <div class="settings-actions"><button class="btn" id="s-untis-save">Speichern</button><button class="btn primary" id="s-sync">Jetzt abgleichen</button></div>
     </div>
