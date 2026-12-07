@@ -1,0 +1,724 @@
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
+import * as C from "./calc.js";
+
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+
+const DEFAULT_CATS = [
+  ["Unterricht", "#2563eb", true],
+  ["Vor- und Nachbereitung", "#0891b2"],
+  ["Korrektur und Bewertung", "#7c3aed"],
+  ["Konferenzen und Dienstbesprechungen", "#d97706"],
+  ["Gespräche (Eltern/Schüler:innen)", "#db2777"],
+  ["Jahrgangsleitung", "#dc2626"],
+  ["IT-/KI-Beauftragung", "#059669"],
+  ["Aufsichten", "#64748b"],
+  ["Fortbildung", "#65a30d"],
+  ["Fahrten und Projekte", "#ea580c"],
+  ["Verwaltung und Mails", "#475569"],
+];
+const DEFAULT_FERIEN = `# Niedersachsen, Schuljahr 2026/27 (bitte prüfen)
+12.10.2026 - 24.10.2026  # Herbst
+23.12.2026 - 09.01.2027  # Weihnachten
+01.02.2027 - 02.02.2027  # Winter
+22.03.2027 - 03.04.2027  # Ostern
+07.05.2027               # Brückentag Himmelfahrt
+18.05.2027               # Pfingsten
+08.07.2027 - 18.08.2027  # Sommer`;
+
+const S = {
+  user: null, cats: [], settings: null, running: null,
+  view: "today", day: C.startOfDay(new Date()), weekStart: C.startOfWeek(new Date()), trendWeeks: 12,
+};
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const catById = (id) => S.cats.find((c) => c.id === id);
+const catColor = (id) => catById(id)?.color ?? "#94a3b8";
+const catName = (id) => catById(id)?.name ?? "Ohne Kategorie";
+const hm = (d) => `${C.pad(d.getHours())}:${C.pad(d.getMinutes())}`;
+const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const fmtDate = (d, opts = { weekday: "long", day: "numeric", month: "long" }) => d.toLocaleDateString("de-DE", opts);
+
+function toast(msg, ms = 2600) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), ms);
+}
+function fail(err) { console.error(err); toast("Fehler: " + (err?.message ?? err), 5000); }
+
+// ---------------- Auth ----------------
+let registerMode = false;
+$("#login-toggle").addEventListener("click", () => {
+  registerMode = !registerMode;
+  $("#login-submit").textContent = registerMode ? "Konto anlegen" : "Anmelden";
+  $("#login-toggle").textContent = registerMode ? "Schon ein Konto? Anmelden" : "Noch kein Konto? Registrieren";
+  $("#login-pass").autocomplete = registerMode ? "new-password" : "current-password";
+});
+$("#login-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const email = $("#login-email").value.trim(), password = $("#login-pass").value;
+  const msg = $("#login-msg");
+  msg.className = "msg"; msg.textContent = "";
+  const { data, error } = registerMode
+    ? await sb.auth.signUp({ email, password })
+    : await sb.auth.signInWithPassword({ email, password });
+  if (error) { msg.textContent = error.message; return; }
+  if (registerMode && !data.session) {
+    msg.className = "msg ok";
+    msg.textContent = "Bestätigungs-Mail verschickt. Link öffnen, dann hier anmelden.";
+  }
+});
+
+sb.auth.onAuthStateChange((_evt, session) => {
+  const u = session?.user ?? null;
+  if (u?.id === S.user?.id) return;
+  S.user = u;
+  if (u) bootstrap().catch(fail);
+  else { $("#app").classList.add("hidden"); $("#login").classList.remove("hidden"); }
+});
+
+async function bootstrap() {
+  $("#login").classList.add("hidden");
+  $("#app").classList.remove("hidden");
+  await loadCats();
+  if (S.cats.length === 0) {
+    const rows = DEFAULT_CATS.map(([name, color, is_teaching], i) => ({ name, color, sort: i, is_teaching: !!is_teaching }));
+    const { error } = await sb.from("categories").insert(rows);
+    if (error) throw error;
+    await loadCats();
+  }
+  await loadSettings();
+  await loadRunning();
+  render();
+  autoSyncUntis();
+}
+
+async function loadCats() {
+  const { data, error } = await sb.from("categories").select("*").order("sort").order("name");
+  if (error) throw error;
+  S.cats = data;
+}
+async function loadSettings() {
+  let { data, error } = await sb.from("settings").select("*").maybeSingle();
+  if (error) throw error;
+  if (!data) {
+    const ins = await sb.from("settings").insert({
+      target_model: "jahr", weekly_target_hours: 40,
+      params: { annual_hours: 1770, ferien: DEFAULT_FERIEN, untis_map: {}, regelstunden: 24.5, anrechnung: 0 },
+    }).select().single();
+    if (ins.error) throw ins.error;
+    data = ins.data;
+  }
+  S.settings = data;
+}
+async function loadRunning() {
+  const { data, error } = await sb.from("entries").select("*").is("end_at", null).maybeSingle();
+  if (error) throw error;
+  S.running = data;
+}
+async function fetchEntries(from, to) {
+  const { data, error } = await sb.from("entries").select("*")
+    .lt("start_at", to.toISOString())
+    .or(`end_at.gt."${from.toISOString()}",end_at.is.null`)
+    .order("start_at");
+  if (error) throw error;
+  return data;
+}
+
+// ---------------- Navigation ----------------
+document.querySelectorAll(".tabbar button").forEach((b) => b.addEventListener("click", () => {
+  S.view = b.dataset.view;
+  document.querySelectorAll(".tabbar button").forEach((x) => x.classList.toggle("active", x === b));
+  render();
+}));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && S.user) loadRunning().then(render).catch(fail);
+});
+
+let renderSeq = 0;
+async function render() {
+  const seq = ++renderSeq;
+  const views = { today: renderToday, week: renderWeek, trends: renderTrends, settings: renderSettings };
+  try {
+    const html = await views[S.view]();
+    if (seq !== renderSeq) return;
+    $("#view").innerHTML = html;
+    bindView();
+    tickTimer();
+  } catch (e) { fail(e); }
+}
+function setTitle(title, sub = "") { $("#view-title").textContent = title; $("#view-sub").textContent = sub; }
+
+// ---------------- Timer ----------------
+async function startTimer(catId) {
+  const now = new Date();
+  if (S.running) {
+    if (S.running.category_id === catId) { toast("Läuft bereits"); return; }
+    await finishRunning(now);
+  }
+  const { data, error } = await sb.from("entries")
+    .insert({ start_at: now.toISOString(), category_id: catId, source: "timer" }).select().single();
+  if (error) return fail(error);
+  S.running = data;
+  toast(`▶ ${catName(catId)}`);
+  render();
+}
+async function finishRunning(now = new Date()) {
+  const r = S.running;
+  if (!r) return;
+  const mins = (now - new Date(r.start_at)) / C.MIN;
+  if (mins < 1) {
+    await sb.from("entries").delete().eq("id", r.id);
+    toast("Unter 1 Minute – verworfen");
+  } else {
+    const { error } = await sb.from("entries").update({ end_at: now.toISOString() }).eq("id", r.id);
+    if (error) return fail(error);
+    toast(`■ ${catName(r.category_id)}: ${C.fmtDur(mins)}`);
+  }
+  S.running = null;
+}
+function tickTimer() {
+  const el = $("#timer-elapsed");
+  if (!el || !S.running) return;
+  const sec = Math.max(0, Math.floor((Date.now() - new Date(S.running.start_at)) / 1000));
+  el.textContent = `${Math.floor(sec / 3600)}:${C.pad(Math.floor(sec / 60) % 60)}:${C.pad(sec % 60)}`;
+}
+setInterval(tickTimer, 1000);
+
+// ---------------- Heute ----------------
+function entryRow(e) {
+  const s = new Date(e.start_at), en = e.end_at ? new Date(e.end_at) : null;
+  const dur = ((en ?? new Date()) - s) / C.MIN;
+  const badges = [
+    e.source === "untis" ? '<span class="badge">WebUntis</span>' : "",
+    e.ai_assisted ? '<span class="badge ai">KI</span>' : "",
+    e.status === "ausfall" ? '<span class="badge off">Ausfall</span>' : "",
+    !en ? '<span class="badge ai">läuft</span>' : "",
+  ].join("");
+  return `<li data-entry="${e.id}" class="${e.status === "ausfall" ? "cancelled" : ""}">
+    <span class="dot" style="background:${catColor(e.category_id)}"></span>
+    <span class="entry-time">${hm(s)}–${en ? hm(en) : "…"}</span>
+    <span class="entry-main"><div class="t">${esc(catName(e.category_id))}${badges}</div>${e.note ? `<div class="n">${esc(e.note)}</div>` : ""}</span>
+    <span class="entry-dur">${C.fmtDur(dur)}</span></li>`;
+}
+
+async function renderToday() {
+  const day = S.day, next = C.addDays(day, 1);
+  const isToday = C.dateKey(day) === C.dateKey(new Date());
+  setTitle(isToday ? "Heute" : fmtDate(day, { weekday: "short", day: "numeric", month: "short" }), isToday ? fmtDate(day) : "");
+  const wk = C.startOfWeek(day);
+  const entries = await fetchEntries(wk, C.addDays(wk, 7));
+  const dayEntries = entries.filter((e) => new Date(e.start_at) < next && (!e.end_at || new Date(e.end_at) > day));
+  const dSum = C.summarize(C.slice(dayEntries, day, next));
+  const dSoll = C.dailyTargetMinutes(day, S.settings);
+  const wEnd = C.addDays(day, 1);
+  const wSum = C.summarize(C.slice(entries, wk, wEnd));
+  const wSoll = C.rangeTargetMinutes(wk, wEnd, S.settings);
+  const k = C.dateKey(day);
+  const tag = C.holidayName(k) ?? (C.isFerien(k, C.parseFerien(S.settings.params?.ferien)) ? "Ferien" : "");
+
+  const r = S.running;
+  const longRun = r && (Date.now() - new Date(r.start_at)) / 3600000 > 10;
+  const timer = r ? `
+    <div class="card timer-card">
+      <div class="timer-cat"><span class="dot" style="background:${catColor(r.category_id)}"></span>${esc(catName(r.category_id))}</div>
+      <div class="timer-now" id="timer-elapsed">0:00:00</div>
+      <div class="muted small">seit ${hm(new Date(r.start_at))} Uhr${new Date(r.start_at) < C.startOfDay(new Date()) ? " (" + fmtDate(new Date(r.start_at), { day: "numeric", month: "short" }) + ")" : ""}</div>
+      ${longRun ? '<p class="msg">Läuft seit über 10 Stunden – vergessen? Antippen zum Korrigieren.</p>' : ""}
+      <input type="text" id="run-note" placeholder="Notiz (optional, keine Schülernamen)" value="${esc(r.note ?? "")}" maxlength="200" style="margin-top:.7rem">
+      <div class="timer-actions">
+        <label class="check"><input type="checkbox" id="run-ai" ${r.ai_assisted ? "checked" : ""}> mit KI</label>
+        <button class="btn" id="run-edit">Bearbeiten</button>
+        <button class="btn primary" id="run-stop">■ Stopp</button>
+      </div>
+    </div>` : `
+    <div class="card timer-card"><div class="muted">Kein Timer läuft.</div><div class="small muted">Tätigkeit antippen = Start. Andere antippen = Wechsel.</div></div>`;
+
+  const cats = S.cats.filter((c) => !c.archived).map((c) =>
+    `<button class="cat-btn ${r?.category_id === c.id ? "running" : ""}" data-start="${c.id}" style="background:${c.color}">${esc(c.name)}</button>`).join("");
+
+  const saldo = dSum.total - dSoll;
+  const wSaldo = wSum.total - wSoll;
+  const list = dayEntries.length ? `<ul class="entry-list">${dayEntries.map(entryRow).join("")}</ul>` : '<p class="muted">Noch keine Einträge.</p>';
+
+  return `
+    <div class="week-nav">
+      <button class="btn small" data-day="-1">‹</button>
+      <button class="btn small" data-day="0">Heute</button>
+      <button class="btn small" data-day="1">›</button>
+      ${tag ? `<span class="badge">${esc(tag)}</span>` : ""}
+    </div>
+    ${isToday ? timer : ""}
+    ${isToday ? `<div class="card"><h3>Tätigkeit starten</h3><div class="cat-grid">${cats}</div></div>` : ""}
+    <div class="card">
+      <div class="day-summary">
+        <div><div class="muted small">Tag Ist</div><div class="big">${C.fmtDur(dSum.total)}</div></div>
+        <div><div class="muted small">Soll</div><div class="big muted">${C.fmtDur(dSoll)}</div></div>
+        <div><div class="muted small">Saldo</div><div class="big ${saldo >= 0 ? "saldo-pos" : "saldo-neg"}">${C.fmtDur(saldo, true)}</div></div>
+        <div><div class="muted small">Woche bis hier</div><div class="big">${C.fmtDur(wSum.total)}</div><div class="small ${wSaldo >= 0 ? "saldo-pos" : "saldo-neg"}">${C.fmtDur(wSaldo, true)} zum Soll</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between"><h3 style="margin:0">Einträge</h3><button class="btn small" id="add-entry">+ Nachtrag</button></div>
+      ${list}
+    </div>`;
+}
+
+// ---------------- Woche ----------------
+function lanes(items) { // einfache Spaltenaufteilung für überlappende Blöcke
+  const ends = [];
+  for (const it of items) {
+    let l = ends.findIndex((e) => e <= it.s);
+    if (l === -1) { l = ends.length; ends.push(0); }
+    ends[l] = it.end; it.lane = l;
+  }
+  for (const it of items) it.lanes = ends.length;
+}
+
+async function renderWeek() {
+  const ws = S.weekStart, we = C.addDays(ws, 7);
+  setTitle(`KW ${C.isoWeek(ws)}`, `${fmtDate(ws, { day: "numeric", month: "short" })} – ${fmtDate(C.addDays(ws, 6), { day: "numeric", month: "short", year: "numeric" })}`);
+  const entries = await fetchEntries(ws, we);
+  const now = new Date();
+  const segsWeek = C.slice(entries, ws, we);
+  const sum = C.summarize(segsWeek);
+  const soll = C.rangeTargetMinutes(ws, we, S.settings);
+  const ferien = C.parseFerien(S.settings.params?.ferien);
+
+  // Stundenbereich bestimmen
+  let h0 = 7, h1 = 18;
+  for (const e of entries) {
+    const s = new Date(e.start_at), en = e.end_at ? new Date(e.end_at) : now;
+    if (s >= ws) h0 = Math.min(h0, s.getHours());
+    if (en <= we) h1 = Math.max(h1, en.getHours() + (en.getMinutes() ? 1 : 0));
+  }
+  h1 = Math.min(Math.max(h1, h0 + 6), 24);
+  const PX = 44, H = (h1 - h0) * PX;
+
+  let heads = '<div class="wg-head"></div>', cols = "";
+  for (let i = 0; i < 7; i++) {
+    const d = C.addDays(ws, i), n = C.addDays(d, 1), k = C.dateKey(d);
+    const dm = C.summarize(C.slice(entries, d, n)).total;
+    const hol = C.holidayName(k), fer = C.isFerien(k, ferien);
+    heads += `<div class="wg-head ${k === C.dateKey(now) ? "today" : ""}" data-gotoday="${k}" style="cursor:pointer"><b>${WD[i]} ${d.getDate()}.</b><span class="h">${dm ? C.fmtDur(dm) : "–"}</span>${hol ? `<div class="small" title="${esc(hol)}">🎉</div>` : fer ? '<div class="small">Ferien</div>' : ""}</div>`;
+    const items = entries.map((ent) => {
+      const s = Math.max(new Date(ent.start_at).getTime(), d.getTime());
+      const end = Math.min(ent.end_at ? new Date(ent.end_at).getTime() : now.getTime(), n.getTime());
+      return end > s ? { ent, s, end } : null;
+    }).filter(Boolean).sort((a, b) => a.s - b.s);
+    lanes(items);
+    let blocks = "";
+    for (const it of items) {
+      const ent = it.ent;
+      const top = ((it.s - d) / 3600000 - h0) * PX, height = Math.max(((it.end - it.s) / 3600000) * PX, 14);
+      const w = 100 / it.lanes;
+      blocks += `<div class="wg-block ${ent.status === "ausfall" ? "cancelled" : ""} ${!ent.end_at ? "running" : ""}" data-entry="${ent.id}"
+        style="top:${top}px;height:${height}px;left:calc(${it.lane * w}% + 2px);width:calc(${w}% - 4px);right:auto;background:${catColor(ent.category_id)}"
+        title="${esc(catName(ent.category_id))} ${hm(new Date(it.s))}–${hm(new Date(it.end))}">${esc(ent.untis_subject || catName(ent.category_id))}${ent.ai_assisted ? " ✦" : ""}</div>`;
+    }
+    let lines = "";
+    for (let h = h0; h <= h1; h++) lines += `<div class="wg-line" style="top:${(h - h0) * PX}px"></div>`;
+    const nowLine = k === C.dateKey(now) ? `<div class="wg-now" style="top:${((now - d) / 3600000 - h0) * PX}px"></div>` : "";
+    cols += `<div class="wg-col ${fer || hol ? "ferien" : ""}" style="height:${H}px">${lines}${blocks}${nowLine}</div>`;
+  }
+  let hours = "";
+  for (let h = h0; h <= h1; h++) hours += `<div class="wg-hour" style="top:${(h - h0) * PX}px">${h}</div>`;
+
+  const cats = [...sum.byCat.entries()].sort((a, b) => b[1] - a[1]);
+  const bar = cats.map(([id, m]) => `<div style="width:${(m / sum.total) * 100}%;background:${catColor(id === "none" ? null : id)}" title="${esc(catName(id))}"></div>`).join("");
+  const rows = cats.map(([id, m]) => `<tr><td><span class="dot" style="background:${catColor(id)}"></span> ${esc(catName(id))}</td><td class="num">${C.fmtDur(m)}</td><td class="num">${Math.round((m / sum.total) * 100)} %</td></tr>`).join("");
+  const unt = S.cats.find((c) => c.is_teaching), vor = S.cats.find((c) => c.name === "Vor- und Nachbereitung");
+  const uM = unt ? sum.byCat.get(unt.id) ?? 0 : 0, vM = vor ? sum.byCat.get(vor.id) ?? 0 : 0;
+  const saldo = sum.total - soll;
+  const pct = soll ? Math.min((sum.total / soll) * 100, 100) : 100;
+
+  return `
+    <div class="week-nav">
+      <button class="btn small" data-week="-1">‹</button>
+      <button class="btn small" data-week="0">Diese Woche</button>
+      <button class="btn small" data-week="1">›</button>
+      <span class="spacer"></span>
+      <button class="btn small" id="add-entry">+ Nachtrag</button>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <div class="day-summary">
+          <div><div class="muted small">Ist</div><div class="big">${C.fmtDur(sum.total)}</div></div>
+          <div><div class="muted small">Soll</div><div class="big muted">${C.fmtDur(soll)}</div></div>
+          <div><div class="muted small">Saldo</div><div class="big ${saldo >= 0 ? "saldo-pos" : "saldo-neg"}">${C.fmtDur(saldo, true)}</div></div>
+        </div>
+        <div class="progress"><div class="${sum.total > soll ? "over" : ""}" style="width:${pct}%"></div></div>
+        <div class="small muted" style="margin-top:.6rem">davon mit KI: ${C.fmtDur(sum.ai)} · Unterricht ${C.fmtDur(uM)}${vM ? ` · Vor-/Nachbereitung ${C.fmtDur(vM)} (${(vM / Math.max(uM, 1)).toLocaleString("de-DE", { maximumFractionDigits: 2 })} je Unterrichtsstunde)` : ""}</div>
+      </div>
+      <div class="card">
+        ${sum.total ? `<div class="stackbar">${bar}</div><table class="simple" style="margin-top:.6rem">${rows}</table>` : '<p class="muted">Noch keine Zeiten in dieser Woche.</p>'}
+      </div>
+    </div>
+    <div class="card" style="overflow-x:auto">
+      <div class="week-grid" style="min-width:620px">
+        ${heads}
+        <div class="wg-hours" style="height:${H}px">${hours}</div>
+        ${cols}
+      </div>
+    </div>`;
+}
+
+// ---------------- Trends ----------------
+async function renderTrends() {
+  const nWeeks = S.trendWeeks;
+  const thisWeek = C.startOfWeek(new Date());
+  const from = S.trendWeeks === "sj" ? C.startOfWeek(C.schoolYearStart(new Date())) : C.addDays(thisWeek, -7 * (nWeeks - 1));
+  const to = C.addDays(thisWeek, 7);
+  setTitle("Trends", S.trendWeeks === "sj" ? "Schuljahr" : `letzte ${nWeeks} Wochen`);
+  const entries = await fetchEntries(from, to);
+  const now = new Date();
+  const ferien = C.parseFerien(S.settings.params?.ferien);
+
+  const weeks = [];
+  for (let w = new Date(from); w < to; w = C.addDays(w, 7)) {
+    const we = C.addDays(w, 7);
+    const segs = C.slice(entries, w, we);
+    const isCur = C.dateKey(w) === C.dateKey(thisWeek);
+    const soll = C.rangeTargetMinutes(w, isCur ? C.addDays(C.startOfDay(now), 1) : we, S.settings);
+    const ferienDays = [0, 1, 2, 3, 4].filter((i) => C.isFerien(C.dateKey(C.addDays(w, i)), ferien)).length;
+    weeks.push({ w, segs, ist: C.summarize(segs).total, soll, isCur, ferien: ferienDays >= 3 });
+  }
+  const allSegs = weeks.flatMap((x) => x.segs);
+  const total = C.summarize(allSegs);
+  const sollTotal = weeks.reduce((a, x) => a + x.soll, 0);
+  const tracked = weeks.filter((x) => x.ist > 0).length || 1;
+
+  // Säulendiagramm Ist vs. Soll
+  const W = 700, Hc = 230, padL = 34, padB = 26, padT = 10;
+  const maxM = Math.max(60 * 50, ...weeks.map((x) => Math.max(x.ist, x.soll))) * 1.05;
+  const bw = (W - padL) / weeks.length;
+  const y = (m) => padT + (Hc - padT - padB) * (1 - m / maxM);
+  let svg = "";
+  for (let h = 0; h <= maxM / 60; h += 10) svg += `<line x1="${padL}" x2="${W}" y1="${y(h * 60)}" y2="${y(h * 60)}" stroke="var(--line)"/><text x="${padL - 6}" y="${y(h * 60) + 4}" text-anchor="end">${h}</text>`;
+  weeks.forEach((x, i) => {
+    const bx = padL + i * bw;
+    if (x.ferien) svg += `<rect x="${bx}" y="${padT}" width="${bw}" height="${Hc - padT - padB}" fill="rgb(245 158 11 / .1)"/>`;
+    svg += `<rect x="${bx + bw * 0.18}" y="${y(x.ist)}" width="${bw * 0.64}" height="${y(0) - y(x.ist)}" rx="3" fill="${x.ist > x.soll ? "var(--accent)" : "var(--brand)"}" opacity="${x.isCur ? 0.55 : 1}"><title>KW ${C.isoWeek(x.w)}: ${C.fmtDur(x.ist)} (Soll ${C.fmtDur(x.soll)})</title></rect>`;
+    svg += `<line x1="${bx + bw * 0.08}" x2="${bx + bw * 0.92}" y1="${y(x.soll)}" y2="${y(x.soll)}" stroke="var(--text)" stroke-width="2"/>`;
+    if (weeks.length <= 26 || i % 2 === 0) svg += `<text x="${bx + bw / 2}" y="${Hc - 8}" text-anchor="middle">${C.isoWeek(x.w)}</text>`;
+  });
+  const barChart = `<svg class="chart" viewBox="0 0 ${W} ${Hc}">${svg}</svg>
+    <div class="legend"><span><span class="dot" style="background:var(--brand)"></span>Ist ≤ Soll</span><span><span class="dot" style="background:var(--accent)"></span>Ist > Soll</span><span>━ Soll</span><span><span class="dot" style="background:rgb(245 158 11 / .3)"></span>Ferienwoche</span></div>`;
+
+  // Heatmap Wochentag × Stunde (Ø Minuten je Woche)
+  const grid = C.heatmap(allSegs);
+  const maxCell = Math.max(1, ...grid.flat());
+  const cw = 26, ch = 22, hx = 26;
+  let hsvg = "";
+  for (let h = 5; h < 24; h++) hsvg += `<text x="${hx + (h - 5) * cw + cw / 2}" y="12" text-anchor="middle">${h}</text>`;
+  grid.forEach((row, d) => {
+    hsvg += `<text x="0" y="${20 + d * ch + 15}">${WD[d]}</text>`;
+    for (let h = 5; h < 24; h++) {
+      const v = row[h], a = v / maxCell;
+      hsvg += `<rect class="heat-cell" x="${hx + (h - 5) * cw}" y="${20 + d * ch}" width="${cw}" height="${ch}" fill="${v ? `rgb(30 58 95 / ${0.12 + a * 0.88})` : "var(--line)"}" rx="3"><title>${WD[d]} ${h}–${h + 1} Uhr: Ø ${Math.round(v / tracked)} Min./Woche</title></rect>`;
+    }
+  });
+  const heat = `<svg class="chart" viewBox="0 0 ${hx + 19 * cw} ${20 + 7 * ch}">${hsvg}</svg>`;
+
+  // Abend / Wochenende / Ferien
+  let evening = 0, weekend = 0, inFerien = 0;
+  for (const s of allSegs) {
+    for (let a = s.start; a < s.end;) {
+      const d = new Date(a), b = Math.min(s.end, new Date(d).setMinutes(60, 0, 0));
+      const m = (b - a) / C.MIN;
+      if (d.getHours() >= 18 || d.getHours() < 6) evening += m;
+      if (d.getDay() === 0 || d.getDay() === 6) weekend += m;
+      if (C.isFerien(C.dateKey(d), ferien)) inFerien += m;
+      a = b;
+    }
+  }
+  const share = (m) => (total.total ? Math.round((m / total.total) * 100) : 0) + " %";
+  const cats = [...total.byCat.entries()].sort((a, b) => b[1] - a[1]);
+  const catRows = cats.map(([id, m]) => `<tr><td><span class="dot" style="background:${catColor(id)}"></span> ${esc(catName(id))}</td><td class="num">${C.fmtHours(m)} h</td><td class="num">${C.fmtDur(m / tracked)}</td><td class="num">${share(m)}</td></tr>`).join("");
+  const opt = (v, l) => `<option value="${v}" ${String(S.trendWeeks) === String(v) ? "selected" : ""}>${l}</option>`;
+  const saldo = total.total - sollTotal;
+
+  return `
+    <div class="week-nav"><select id="trend-range" style="width:auto">${opt(4, "4 Wochen")}${opt(8, "8 Wochen")}${opt(12, "12 Wochen")}${opt(26, "26 Wochen")}${opt("sj", "Schuljahr")}</select></div>
+    <div class="card">
+      <div class="day-summary">
+        <div><div class="muted small">Ist gesamt</div><div class="big">${C.fmtHours(total.total)} h</div></div>
+        <div><div class="muted small">Soll gesamt</div><div class="big muted">${C.fmtHours(sollTotal)} h</div></div>
+        <div><div class="muted small">Saldo</div><div class="big ${saldo >= 0 ? "saldo-pos" : "saldo-neg"}">${C.fmtDur(saldo, true)}</div></div>
+        <div><div class="muted small">Ø je erfasster Woche</div><div class="big">${C.fmtDur(total.total / tracked)}</div></div>
+      </div>
+    </div>
+    <div class="card"><h3>Wochenstunden: Ist und Soll</h3>${barChart}</div>
+    <div class="grid2">
+      <div class="card"><h3>Wann arbeite ich? (Ø Minuten je Woche)</h3>${heat}
+        <div class="kv" style="margin-top:.8rem">
+          <span>Abends/nachts (18–6 Uhr)</span><b>${C.fmtHours(evening)} h · ${share(evening)}</b>
+          <span>Wochenende</span><b>${C.fmtHours(weekend)} h · ${share(weekend)}</b>
+          <span>In den Ferien</span><b>${C.fmtHours(inFerien)} h · ${share(inFerien)}</b>
+          <span>Mit KI-Unterstützung</span><b>${C.fmtHours(total.ai)} h · ${share(total.ai)}</b>
+        </div>
+      </div>
+      <div class="card"><h3>Tätigkeiten</h3>
+        ${cats.length ? `<table class="simple"><tr><th></th><th class="num">Summe</th><th class="num">Ø/Woche</th><th class="num">Anteil</th></tr>${catRows}</table>` : '<p class="muted">Noch keine Daten.</p>'}
+      </div>
+    </div>`;
+}
+
+// ---------------- Einstellungen ----------------
+async function renderSettings() {
+  setTitle("Einstellungen", S.user?.email ?? "");
+  const st = S.settings, p = st.params ?? {};
+  const sy = C.schoolYearStart(new Date());
+  const days = C.schoolDaysInYear(sy, C.parseFerien(p.ferien));
+  const perDay = ((p.annual_hours ?? 1770) * 60) / (days || 1);
+  const mapText = Object.entries(p.untis_map ?? {}).map(([k, v]) => `${k} = ${v}`).join("\n");
+  const catRows = S.cats.map((c) => `
+    <div class="cat-row ${c.archived ? "archived" : ""}" data-cat="${c.id}">
+      <input type="color" value="${c.color}" data-field="color">
+      <input type="text" value="${esc(c.name)}" data-field="name">
+      <button class="btn small" data-archive="${c.id}">${c.archived ? "Aktivieren" : "Ausblenden"}</button>
+    </div>`).join("");
+
+  return `
+    <div class="card">
+      <h3>Soll-Arbeitszeit</h3>
+      <label class="check"><input type="radio" name="model" value="jahr" ${st.target_model === "jahr" ? "checked" : ""}> Jahresmodell: Jahresarbeitszeit auf Schultage verteilt (Ferien = Soll 0)</label>
+      <label class="check" style="margin-top:.4rem"><input type="radio" name="model" value="woche" ${st.target_model === "woche" ? "checked" : ""}> Wochenmodell: jede Woche gleich (auch in den Ferien)</label>
+      <div class="row2" style="margin-top:.8rem">
+        <label>Jahresarbeitszeit (h)<input type="number" step="1" id="s-annual" value="${p.annual_hours ?? 1770}"></label>
+        <label>Wochenarbeitszeit (h)<input type="number" step="0.5" id="s-weekly" value="${st.weekly_target_hours}"></label>
+        <label>Regelstunden<input type="number" step="0.5" id="s-regel" value="${p.regelstunden ?? 24.5}"></label>
+        <label>Anrechnungsstunden<input type="number" step="0.5" id="s-anr" value="${p.anrechnung ?? 0}"></label>
+      </div>
+      <div class="kv small" style="margin-top:.8rem">
+        <span>Schultage im Schuljahr ${sy.getFullYear()}/${String(sy.getFullYear() + 1).slice(2)}</span><b>${days}</b>
+        <span>Soll je Schultag (Jahresmodell)</span><b>${C.fmtDur(perDay)} h</b>
+        <span>Soll je volle Schulwoche</span><b>${C.fmtDur(perDay * 5)} h</b>
+        <span>Zu unterrichten (Regel − Anrechnung)</span><b>${((p.regelstunden ?? 24.5) - (p.anrechnung ?? 0)).toLocaleString("de-DE")} Std.</b>
+      </div>
+      <p class="small muted">Platzhalterwerte – die genaue Formel (Erlasslage Niedersachsen) folgt. Jahresarbeitszeit 1.770 h ist eine Annahme.</p>
+      <label style="margin-top:.6rem">Ferien (je Zeile „TT.MM.JJJJ - TT.MM.JJJJ“ oder ein Tag; # = Kommentar)<textarea id="s-ferien">${esc(p.ferien ?? "")}</textarea></label>
+      <div class="settings-actions"><button class="btn primary" id="s-save">Speichern</button></div>
+    </div>
+
+    <div class="card">
+      <h3>WebUntis</h3>
+      <label>Persönlicher iCal-Link (WebUntis → Profil → Freigaben)<input type="password" id="s-untis" value="${esc(st.untis_ical_url ?? "")}" placeholder="https://…webuntis.com/WebUntis/ical_export?…" autocomplete="off"></label>
+      <label style="margin-top:.6rem">Fach → Tätigkeit (je Zeile „Kürzel = Tätigkeit“, sonst: Unterricht; ohne Fach: Aufsichten)<textarea id="s-map" placeholder="Vfg = Jahrgangsleitung&#10;TZ Jg. 5-8 = Konferenzen und Dienstbesprechungen">${esc(mapText)}</textarea></label>
+      <p class="small muted">Letzter Abgleich: ${st.untis_last_sync ? new Date(st.untis_last_sync).toLocaleString("de-DE") : "noch nie"} · Abgleich automatisch beim Öffnen (alle 6 h). Vergangene Stunden außerhalb des Feeds bleiben eingefroren; fehlt eine Stunde im Feed, wird sie als Ausfall markiert.</p>
+      <div class="settings-actions"><button class="btn" id="s-untis-save">Speichern</button><button class="btn primary" id="s-sync">Jetzt abgleichen</button></div>
+    </div>
+
+    <div class="card">
+      <h3>Tätigkeiten</h3>
+      ${catRows}
+      <div class="cat-row"><input type="color" id="new-color" value="#0ea5e9"><input type="text" id="new-name" placeholder="Neue Tätigkeit"><button class="btn small" id="new-cat">Hinzufügen</button></div>
+      <p class="small muted">Änderungen an Namen/Farben werden beim Verlassen des Feldes gespeichert.</p>
+    </div>
+
+    <div class="card">
+      <h3>Daten</h3>
+      <div class="settings-actions">
+        <button class="btn" id="s-csv">CSV-Export (alle Einträge)</button>
+        <button class="btn danger" id="s-logout">Abmelden</button>
+      </div>
+      <p class="small muted">Hinweis: Kostenlose Supabase-Projekte pausieren nach 7 Tagen ohne Nutzung – bei täglicher Erfassung kein Thema.</p>
+    </div>`;
+}
+
+async function saveSettings(patch, paramsPatch) {
+  const params = { ...(S.settings.params ?? {}), ...(paramsPatch ?? {}) };
+  const { data, error } = await sb.from("settings").update({ ...patch, params }).eq("user_id", S.user.id).select().single();
+  if (error) throw error;
+  S.settings = data;
+}
+
+async function syncUntis(manual = false) {
+  if (!S.settings?.untis_ical_url) { if (manual) toast("Erst den iCal-Link speichern."); return; }
+  if (manual) toast("WebUntis wird abgeglichen …");
+  const { data, error } = await sb.functions.invoke("untis-sync", { method: "POST" });
+  if (error || data?.error) {
+    let msg = data?.error ?? error?.message;
+    try { msg = (await error.context.json()).error ?? msg; } catch { /* ignore */ }
+    if (manual) toast("WebUntis: " + msg, 5000);
+    return;
+  }
+  S.settings.untis_last_sync = new Date().toISOString();
+  if (manual) toast(`WebUntis: ${data.inserted} neu, ${data.updated} aktualisiert, ${data.cancelled} Ausfall`);
+  render();
+}
+function autoSyncUntis() {
+  const last = S.settings?.untis_last_sync ? new Date(S.settings.untis_last_sync) : 0;
+  if (S.settings?.untis_ical_url && Date.now() - last > 6 * 3600000) syncUntis(false).catch(() => {});
+}
+
+async function exportCsv() {
+  const { data, error } = await sb.from("entries").select("*").order("start_at");
+  if (error) return fail(error);
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const head = ["Datum", "Beginn", "Ende", "Minuten", "Tätigkeit", "Quelle", "KI", "Status", "Notiz"];
+  const lines = data.map((e) => {
+    const s = new Date(e.start_at), en = e.end_at ? new Date(e.end_at) : null;
+    return [C.dateKey(s), hm(s), en ? hm(en) : "", en ? Math.round((en - s) / C.MIN) : "", catName(e.category_id), e.source, e.ai_assisted ? "ja" : "nein", e.status, e.note].map(q).join(";");
+  });
+  const blob = new Blob(["﻿" + [head.map(q).join(";"), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `arbeitszeit_${C.dateKey(new Date())}.csv`;
+  a.click();
+}
+
+// ---------------- Eintrag-Dialog ----------------
+let editing = null;
+async function openEntry(entry, presetDay) {
+  editing = entry;
+  const dlg = $("#entry-dialog");
+  $("#entry-title").textContent = entry ? (entry.end_at ? "Eintrag bearbeiten" : "Laufenden Eintrag bearbeiten") : "Nachtrag";
+  $("#f-cat").innerHTML = S.cats.filter((c) => !c.archived || c.id === entry?.category_id).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+  const s = entry ? new Date(entry.start_at) : (() => { const d = new Date(presetDay ?? new Date()); const n = new Date(); d.setHours(n.getHours() - 1, 0, 0, 0); return d; })();
+  const e = entry?.end_at ? new Date(entry.end_at) : entry ? null : new Date(s.getTime() + 3600000);
+  $("#f-date").value = C.dateKey(s);
+  $("#f-from").value = hm(s);
+  $("#f-to").value = e ? hm(e) : "";
+  $("#f-to").required = !!(e || !entry);
+  $("#f-cat").value = entry?.category_id ?? S.cats.find((c) => c.name === "Vor- und Nachbereitung")?.id ?? S.cats[0]?.id;
+  $("#f-note").value = entry?.note ?? "";
+  $("#f-ai").checked = !!entry?.ai_assisted;
+  const isUntis = entry?.source === "untis";
+  $("#f-ausfall-wrap").classList.toggle("hidden", !isUntis);
+  $("#f-ausfall").checked = entry?.status === "ausfall";
+  $("#f-source").textContent = isUntis ? `Aus WebUntis${entry.untis_room ? " · Raum " + entry.untis_room : ""}. Nach dem Bearbeiten wird dieser Eintrag beim Abgleich nicht mehr überschrieben.` : entry && !entry.end_at ? "Feld „Bis“ leer lassen, damit der Timer weiterläuft." : "";
+  $("#f-delete").classList.toggle("hidden", !entry);
+  $("#f-msg").textContent = "";
+  dlg.showModal();
+}
+$("#f-cancel").addEventListener("click", () => $("#entry-dialog").close());
+$("#f-delete").addEventListener("click", async () => {
+  if (!editing || !confirm("Eintrag wirklich löschen?")) return;
+  const { error } = await sb.from("entries").delete().eq("id", editing.id);
+  if (error) return fail(error);
+  if (S.running?.id === editing.id) S.running = null;
+  $("#entry-dialog").close();
+  toast("Gelöscht");
+  render();
+});
+$("#entry-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const [y, m, d] = $("#f-date").value.split("-").map(Number);
+  const [fh, fm] = $("#f-from").value.split(":").map(Number);
+  const start = new Date(y, m - 1, d, fh, fm);
+  let end = null;
+  if ($("#f-to").value) {
+    const [th, tm] = $("#f-to").value.split(":").map(Number);
+    end = new Date(y, m - 1, d, th, tm);
+    if (end <= start) end = C.addDays(end, 1); // über Mitternacht
+    if ((end - start) / 3600000 > 16) { $("#f-msg").textContent = "Mehr als 16 Stunden – bitte prüfen."; return; }
+  }
+  if (!end && !(editing && !editing.end_at)) { $("#f-msg").textContent = "Bitte Ende angeben."; return; }
+  if (!end && start > new Date()) { $("#f-msg").textContent = "Start liegt in der Zukunft."; return; }
+  const row = {
+    start_at: start.toISOString(), end_at: end ? end.toISOString() : null,
+    category_id: $("#f-cat").value, note: $("#f-note").value.trim() || null, ai_assisted: $("#f-ai").checked,
+  };
+  let res;
+  if (editing) {
+    if (editing.source === "untis") { row.user_modified = true; row.status = $("#f-ausfall").checked ? "ausfall" : "ok"; }
+    res = await sb.from("entries").update(row).eq("id", editing.id).select().single();
+  } else {
+    res = await sb.from("entries").insert({ ...row, source: "manual" }).select().single();
+  }
+  if (res.error) { $("#f-msg").textContent = res.error.message; return; }
+  if (editing && S.running?.id === editing.id) S.running = res.data.end_at ? null : res.data;
+  $("#entry-dialog").close();
+  toast("Gespeichert");
+  render();
+});
+
+// ---------------- Event-Bindung je Ansicht ----------------
+function bindView() {
+  const v = $("#view");
+  v.querySelectorAll("[data-start]").forEach((b) => b.addEventListener("click", () => startTimer(b.dataset.start)));
+  v.querySelectorAll("[data-day]").forEach((b) => b.addEventListener("click", () => {
+    const n = +b.dataset.day;
+    S.day = n === 0 ? C.startOfDay(new Date()) : C.addDays(S.day, n);
+    render();
+  }));
+  v.querySelectorAll("[data-week]").forEach((b) => b.addEventListener("click", () => {
+    const n = +b.dataset.week;
+    S.weekStart = n === 0 ? C.startOfWeek(new Date()) : C.addDays(S.weekStart, 7 * n);
+    render();
+  }));
+  v.querySelectorAll("[data-gotoday]").forEach((b) => b.addEventListener("click", () => {
+    S.day = C.fromKey(b.dataset.gotoday);
+    $('.tabbar [data-view="today"]').click();
+  }));
+  v.querySelectorAll("[data-entry]").forEach((el) => el.addEventListener("click", async () => {
+    const { data, error } = await sb.from("entries").select("*").eq("id", el.dataset.entry).single();
+    if (error) return fail(error);
+    openEntry(data);
+  }));
+  $("#add-entry", v)?.addEventListener("click", () => openEntry(null, S.view === "today" ? S.day : null));
+
+  // Timer
+  $("#run-stop", v)?.addEventListener("click", async () => { await finishRunning(); render(); });
+  $("#run-edit", v)?.addEventListener("click", () => openEntry(S.running));
+  $("#run-ai", v)?.addEventListener("change", async (e) => {
+    const { error } = await sb.from("entries").update({ ai_assisted: e.target.checked }).eq("id", S.running.id);
+    if (error) return fail(error);
+    S.running.ai_assisted = e.target.checked;
+  });
+  $("#run-note", v)?.addEventListener("change", async (e) => {
+    const { error } = await sb.from("entries").update({ note: e.target.value.trim() || null }).eq("id", S.running.id);
+    if (error) return fail(error);
+    S.running.note = e.target.value.trim();
+    toast("Notiz gespeichert");
+  });
+
+  // Trends
+  $("#trend-range", v)?.addEventListener("change", (e) => { S.trendWeeks = e.target.value === "sj" ? "sj" : +e.target.value; render(); });
+
+  // Einstellungen
+  $("#s-save", v)?.addEventListener("click", async () => {
+    try {
+      await saveSettings(
+        { target_model: v.querySelector('input[name="model"]:checked').value, weekly_target_hours: +$("#s-weekly").value || 40 },
+        { annual_hours: +$("#s-annual").value || 1770, regelstunden: +$("#s-regel").value, anrechnung: +$("#s-anr").value, ferien: $("#s-ferien").value },
+      );
+      toast("Gespeichert"); render();
+    } catch (e) { fail(e); }
+  });
+  const readMap = () => Object.fromEntries($("#s-map").value.split("\n").map((l) => l.split("=").map((x) => x.trim())).filter((p) => p.length === 2 && p[0] && p[1]));
+  $("#s-untis-save", v)?.addEventListener("click", async () => {
+    try { await saveSettings({ untis_ical_url: $("#s-untis").value.trim() || null }, { untis_map: readMap() }); toast("Gespeichert"); } catch (e) { fail(e); }
+  });
+  $("#s-sync", v)?.addEventListener("click", async () => {
+    try { await saveSettings({ untis_ical_url: $("#s-untis").value.trim() || null }, { untis_map: readMap() }); await syncUntis(true); } catch (e) { fail(e); }
+  });
+  v.querySelectorAll(".cat-row[data-cat] input").forEach((inp) => inp.addEventListener("change", async () => {
+    const id = inp.closest("[data-cat]").dataset.cat;
+    const { error } = await sb.from("categories").update({ [inp.dataset.field]: inp.value.trim() }).eq("id", id);
+    if (error) return fail(error);
+    await loadCats(); toast("Gespeichert");
+  }));
+  v.querySelectorAll("[data-archive]").forEach((b) => b.addEventListener("click", async () => {
+    const c = catById(b.dataset.archive);
+    const { error } = await sb.from("categories").update({ archived: !c.archived }).eq("id", c.id);
+    if (error) return fail(error);
+    await loadCats(); render();
+  }));
+  $("#new-cat", v)?.addEventListener("click", async () => {
+    const name = $("#new-name").value.trim();
+    if (!name) return;
+    const { error } = await sb.from("categories").insert({ name, color: $("#new-color").value, sort: S.cats.length });
+    if (error) return fail(error);
+    await loadCats(); render();
+  });
+  $("#s-csv", v)?.addEventListener("click", exportCsv);
+  $("#s-logout", v)?.addEventListener("click", async () => { await sb.auth.signOut(); location.reload(); });
+}
+
+// Start
+const { data: { session } } = await sb.auth.getSession();
+if (!session) $("#login").classList.remove("hidden");

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Arbeitszeit</title>
+  <meta name="theme-color" content="#1e3a5f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Arbeitszeit">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="login" class="screen hidden">
+    <div class="login-card">
+      <img src="icons/icon.svg" alt="" width="64" height="64">
+      <h1>Arbeitszeit</h1>
+      <p class="muted">Persönliche Arbeitszeiterfassung</p>
+      <form id="login-form">
+        <label>E-Mail<input type="email" id="login-email" autocomplete="username" required></label>
+        <label>Passwort<input type="password" id="login-pass" autocomplete="current-password" minlength="8" required></label>
+        <button type="submit" class="btn primary" id="login-submit">Anmelden</button>
+        <button type="button" class="btn link" id="login-toggle">Noch kein Konto? Registrieren</button>
+        <p id="login-msg" class="msg"></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="app" class="hidden">
+    <header class="topbar">
+      <div class="topbar-title" id="view-title">Heute</div>
+      <div class="topbar-sub" id="view-sub"></div>
+    </header>
+    <main id="view"></main>
+    <nav class="tabbar">
+      <button data-view="today" class="active"><span class="ti">⏱</span>Heute</button>
+      <button data-view="week"><span class="ti">▦</span>Woche</button>
+      <button data-view="trends"><span class="ti">📈</span>Trends</button>
+      <button data-view="settings"><span class="ti">⚙</span>Einstellungen</button>
+    </nav>
+  </div>
+
+  <dialog id="entry-dialog">
+    <form method="dialog" id="entry-form">
+      <h2 id="entry-title">Nachtrag</h2>
+      <label>Datum<input type="date" id="f-date" required></label>
+      <div class="row2">
+        <label>Von<input type="time" id="f-from" required></label>
+        <label>Bis<input type="time" id="f-to" required></label>
+      </div>
+      <label>Tätigkeit<select id="f-cat" required></select></label>
+      <label>Notiz (keine Schülernamen)<input type="text" id="f-note" maxlength="200" placeholder="z. B. Klausur 10b korrigiert"></label>
+      <label class="check"><input type="checkbox" id="f-ai"> mit KI-Unterstützung</label>
+      <label class="check hidden" id="f-ausfall-wrap"><input type="checkbox" id="f-ausfall"> Ausfall (zählt nicht)</label>
+      <p class="muted small" id="f-source"></p>
+      <p class="msg" id="f-msg"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn danger hidden" id="f-delete">Löschen</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="f-cancel">Abbrechen</button>
+        <button type="submit" class="btn primary" id="f-save">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+  </script>
+</body>
+</html>

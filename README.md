@@ -1,0 +1,48 @@
+# Arbeitszeit
+
+Persönliche Arbeitszeiterfassung für eine Lehrkraft (IGS, Niedersachsen). Eine Web-App (PWA) für Smartphone, iPad und Mac. Die Daten liegen in Supabase (Rechenzentrum Frankfurt).
+
+## Was die App kann (MVP)
+
+- **Timer mit einem Tipp:** Tätigkeit antippen startet die Erfassung. Eine andere antippen wechselt. Stopp beendet. Weniger als 1 Minute wird verworfen.
+- **Nachtrag:** frei wählbare Blöcke, auch über Mitternacht. Merkmal „mit KI“. Notiz ohne Schülernamen.
+- **WebUntis-Abgleich:** Der persönliche iCal-Link wird über die Edge Function `untis-sync` gelesen, inklusive Vertretungen.
+  - Fehlt eine Stunde im Feed, wird sie als *Ausfall* markiert und zählt nicht.
+  - Bearbeitete Stunden werden nicht mehr überschrieben.
+  - Ältere Wochen bleiben eingefroren.
+- **Jede Minute zählt einmal:** Überlappende Einträge werden zerlegt. Unterricht aus WebUntis hat Vorrang, sonst der später begonnene Eintrag.
+- **Soll:**
+  - *Jahresmodell:* Jahresarbeitszeit verteilt auf die Schultage; Ferien haben Soll 0.
+  - *Wochenmodell:* jede Woche gleich.
+  - Feiertage Niedersachsen werden automatisch berechnet. Die Ferien sind in den Einstellungen pflegbar.
+- **Ansichten:**
+  - **Heute:** Timer, Tages- und Wochensaldo, Einträge
+  - **Woche:** Kalenderraster, Ist/Soll, Tätigkeiten
+  - **Trends:** Wochensäulen gegen Soll, Heatmap Wochentag × Uhrzeit, Anteile für Abend, Wochenende, Ferien und KI
+- **CSV-Export** aller Einträge.
+
+## Aufbau
+
+| Datei | Zweck |
+|---|---|
+| `index.html`, `styles.css`, `app.js` | Oberfläche (ohne Build-Schritt) |
+| `calc.js` | reine Rechenlogik: Zeitscheiben, Soll, Feiertage, Ferien |
+| `config.js` | Supabase-URL und *öffentlicher* Schlüssel; die Daten schützt Row Level Security |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Installierbare PWA |
+| `supabase/functions/untis-sync/` | Edge Function für den WebUntis-Abgleich |
+| `test/calc.test.mjs` | Tests: `TZ=Europe/Berlin node test/calc.test.mjs` |
+
+Der WebUntis-Link enthält einen persönlichen Schlüssel. Er steht nur in der Datenbank (Tabelle `settings`, nur für den eigenen Login lesbar) und nie im Repository.
+
+## Installieren
+
+- **Android (Chrome):** Menü → *App installieren*
+- **iPad (Safari):** Teilen → *Zum Home-Bildschirm*
+- **Mac (Safari):** Ablage → *Zum Dock hinzufügen* (Dia/Chrome: Installieren-Symbol)
+
+## Bewusst noch nicht enthalten (Anti-Roadmap bis Mitte Januar 2027)
+
+- Import von Claude-/Gemini-Exporten
+- NFC und Freiraum-Experimente
+- Mehrere Nutzer
+- PDF-Bericht für die Schulleitung
