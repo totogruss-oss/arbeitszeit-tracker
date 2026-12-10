@@ -109,7 +109,7 @@ export function dailyTargetMinutes(d, settings) {
   const ck = `${sy.getFullYear()}|${settings?.params?.ferien ?? ""}`;
   if (!sdCache.has(ck)) sdCache.set(ck, schoolDaysInYear(sy, ferien));
   const days = sdCache.get(ck) || 1;
-  return ((settings?.params?.annual_hours ?? 1770) * 60) / days;
+  return ((settings?.params?.annual_hours ?? 1784) * 60) / days;
 }
 export function rangeTargetMinutes(from, to, settings) {
   let m = 0;

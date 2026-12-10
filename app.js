@@ -108,7 +108,7 @@ async function loadSettings() {
   if (!data) {
     const ins = await sb.from("settings").insert({
       target_model: "jahr", weekly_target_hours: 40,
-      params: { annual_hours: 1770, ferien: DEFAULT_FERIEN, untis_map: { Vfg: "Verfügung (Vertretungsbereitschaft)" }, deputat: C.DEFAULT_DEPUTAT },
+      params: { annual_hours: 1784, ferien: DEFAULT_FERIEN, untis_map: { Vfg: "Verfügung (Vertretungsbereitschaft)" }, deputat: C.DEFAULT_DEPUTAT },
     }).select().single();
     if (ins.error) throw ins.error;
     data = ins.data;
@@ -499,7 +499,7 @@ async function renderSettings() {
   const st = S.settings, p = st.params ?? {}, dep = p.deputat ?? C.DEFAULT_DEPUTAT;
   const sy = C.schoolYearStart(new Date());
   const days = C.schoolDaysInYear(sy, C.parseFerien(p.ferien));
-  const perDay = ((p.annual_hours ?? 1770) * 60) / (days || 1);
+  const perDay = ((p.annual_hours ?? 1784) * 60) / (days || 1);
   const mapText = Object.entries(p.untis_map ?? {}).map(([k, v]) => `${k} = ${v}`).join("\n");
   const catRows = S.cats.map((c) => `
     <div class="cat-row ${c.archived ? "archived" : ""}" data-cat="${c.id}">
@@ -530,7 +530,7 @@ async function renderSettings() {
       <label class="check"><input type="radio" name="model" value="jahr" ${st.target_model === "jahr" ? "checked" : ""}> Jahresmodell: Jahresarbeitszeit auf Schultage verteilt (Ferien = Soll 0)</label>
       <label class="check" style="margin-top:.4rem"><input type="radio" name="model" value="woche" ${st.target_model === "woche" ? "checked" : ""}> Wochenmodell: jede Woche gleich (auch in den Ferien)</label>
       <div class="row2" style="margin-top:.8rem">
-        <label>Jahresarbeitszeit (h)<input type="number" step="1" id="s-annual" value="${p.annual_hours ?? 1770}"></label>
+        <label>Jahresarbeitszeit (h)<input type="number" step="1" id="s-annual" value="${p.annual_hours ?? 1784}"></label>
         <label>Wochenarbeitszeit (h)<input type="number" step="0.5" id="s-weekly" value="${st.weekly_target_hours}"></label>
       </div>
       <div class="kv small" style="margin-top:.8rem">
@@ -538,7 +538,7 @@ async function renderSettings() {
         <span>Soll je Schultag (Jahresmodell)</span><b>${C.fmtDur(perDay)} h</b>
         <span>Soll je volle Schulwoche</span><b>${C.fmtDur(perDay * 5)} h</b>
       </div>
-      <p class="small muted">Platzhalterwerte – die genaue Formel (Erlasslage Niedersachsen) folgt. Jahresarbeitszeit 1.770 h ist eine Annahme.</p>
+      <p class="small muted">Jahresarbeitszeit 1.784 h = Normwert des Expertengremiums Niedersachsen (40-h-Woche, auf Schulwochen umgerechnet). Details unter Rechenregeln, Punkt 8.</p>
       <label style="margin-top:.6rem">Ferien (je Zeile „TT.MM.JJJJ - TT.MM.JJJJ“ oder ein Tag; # = Kommentar)<textarea id="s-ferien">${esc(p.ferien ?? "")}</textarea></label>
       <div class="settings-actions"><button class="btn primary" id="s-save">Speichern</button></div>
     </div>
@@ -724,7 +724,7 @@ function bindView() {
     try {
       await saveSettings(
         { target_model: v.querySelector('input[name="model"]:checked').value, weekly_target_hours: +$("#s-weekly").value || 40 },
-        { annual_hours: +$("#s-annual").value || 1770, ferien: $("#s-ferien").value },
+        { annual_hours: +$("#s-annual").value || 1784, ferien: $("#s-ferien").value },
       );
       toast("Gespeichert"); render();
     } catch (e) { fail(e); }

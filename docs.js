@@ -112,10 +112,29 @@ export function renderDocs(settings) {
     </div>
 
     <div class="card doc">
+      <h3>8 · Richtwerte: Wie viel ist Unterricht?</h3>
+      <p>Eine verbreitete Faustformel lautet: 40-Stunden-Woche, davon 53 % Unterricht und 47 % Vor- und Nachbereitung, Konferenzen usw. Die Messung für Niedersachsen (Göttinger Arbeitszeitstudie 2015/16) kommt zu einem anderen Ergebnis:</p>
+      <table class="simple">
+        <tr><th>Quelle</th><th>Unterricht</th><th>Unterrichtsnah</th><th>Sonstiges</th></tr>
+        <tr><td>Faustformel</td><td>53 %</td><td colspan="2">47 % (zusammen)</td></tr>
+        <tr><td>Studie, Gesamtschule Nds.</td><td>33 % (15:29 h)</td><td>31 % (14:37 h)</td><td>36 % (16:36 h)</td></tr>
+        <tr><td>Studie, alle Schulformen</td><td>35 %</td><td>31 %</td><td>33 %</td></tr>
+      </table>
+      <ul class="small">
+        <li><b>Bezugsgröße:</b> 40-h-Woche der Beamt:innen in Niedersachsen, auf die Schulwochen umgerechnet = <b>46:38 h je Schulwoche</b> bzw. <b>1.784 h im Jahr</b> (Expertengremium). Diesen Wert nutzt der Tracker als Standard im Jahresmodell.</li>
+        <li><b>Gesamtschulen</b> lagen im Mittel genau auf der Norm (+4 Min.), mit großer Streuung zwischen einzelnen Lehrkräften.</li>
+        <li><b>Umrechnung:</b> ${num(regel, 1)} Deputatsstunden × 45 Min. = ${num(regel * 0.75, 1)} Zeitstunden. Das sind ${num(regel * 0.75 / 40 * 100, 0)} % von 40 h und ${num(regel * 0.75 / 46.63 * 100, 0)} % von 46,6 h.</li>
+        <li><b>Mögliche Herkunft der 53 %:</b> ${num(regel, 1)} „Stunden“ als volle Zeitstunden gerechnet und durch 46,6 h geteilt (≈ 53 %). Eine Deputatsstunde hat aber 45 Minuten. <i>[Annahme, nicht belegt]</i></li>
+        <li><b>Unterrichtsnah</b> = Vor- und Nachbereitung, Korrekturen. <b>Sonstiges</b> = Konferenzen, Gespräche, Verwaltung, Funktionsaufgaben.</li>
+      </ul>
+    </div>
+
+    <div class="card doc">
       <h3>Quellen</h3>
       <ul class="small">
         <li>§ 3 Abs. 1 Satz 2 Nds. ArbZVO-Schule: „Eine Unterrichtsstunde wird mit 45 Minuten berechnet.“ § 3 Abs. 2 Nr. 7: Regelstundenzahl IGS 24,5. Anlage 1 zu § 12 Abs. 1: Jahrgangsleitung 3 Anrechnungsstunden. <a href="https://www.schure.de/20411/ndsarbzvo-schule.htm" target="_blank" rel="noopener">schure.de/20411</a></li>
         <li>Arbeitszeitregelung für Lehrkräfte, Bildungsportal Niedersachsen: <a href="https://bildungsportal-niedersachsen.de/schulorganisation/in-schule-arbeiten/arbeitszeit/lehrkraefte/arbeitszeitregelung-fuer-lehrkraefte" target="_blank" rel="noopener">bildungsportal-niedersachsen.de</a></li>
+        <li>Expertengremium Arbeitszeitanalyse Niedersachsen, Abschlussbericht 2018 (Göttinger Arbeitszeitstudie 2015/16): <a href="https://www.mk.niedersachsen.de/download/137224/PowerPoint-Praesentation_zu_den_Empfehlungen_zur_Entwicklung_arbeitszeitrechtlicher_Normen_fuer_Lehrerinnen_und_Lehrer_sowie_Schulleitungen_an_niedersaechsischen_Schulen.pdf" target="_blank" rel="noopener">mk.niedersachsen.de (Präsentation)</a></li>
         <li>Schulinterne Unterlagen (nur bei dir): Stundenverteilung 2018/19 und 2024/25, Einsatzwunsch 2024/25, Untis-Vertretungsabrechnung.</li>
         <li><i>Offen:</i> Erlasslage zur Verrechnung von Entfällen und zum Ausgleich von Plusstunden. Vor einem Gespräch mit der Schulleitung prüfen.</li>
       </ul>
