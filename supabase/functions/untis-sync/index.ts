@@ -90,11 +90,20 @@ Deno.serve(async (req) => {
     const { data: cats } = await sb.from("categories").select("id, name").eq("user_id", user.id);
     const byName = new Map((cats ?? []).map((c) => [c.name.toLowerCase(), c.id]));
     const untisMap: Record<string, string> = (settings?.params?.untis_map ?? {}) as Record<string, string>;
+    // Regeln: 1) eigene Zuordnung (Einstellungen)  2) ohne Fach: ≤ 25 Min. = Aufsicht, ≥ 4 h = Fahrt/Projekt,
+    // sonst Besprechung  3) ESL (Sitzung erweiterte Schulleitung) = Konferenz  4) alles andere = Unterricht
+    const pick = (...names: string[]) => names.map((n) => byName.get(n.toLowerCase())).find(Boolean);
     const catFor = (e: Ev) => {
       const mapped = untisMap[e.summary];
       if (mapped && byName.has(mapped.toLowerCase())) return byName.get(mapped.toLowerCase());
-      if (!e.summary) return byName.get("aufsichten") ?? byName.get("unterricht");
-      return byName.get("unterricht");
+      const mins = (new Date(e.end).getTime() - new Date(e.start).getTime()) / 60000;
+      if (!e.summary) {
+        if (mins <= 25) return pick("Aufsichten", "Unterricht");
+        if (mins >= 240) return pick("Fahrten und Projekte", "Unterricht");
+        return pick("Konferenzen und Dienstbesprechungen", "Unterricht");
+      }
+      if (e.summary === "ESL") return pick("Konferenzen und Dienstbesprechungen", "Unterricht");
+      return pick("Unterricht");
     };
 
     // Zeitfenster des Feeds (ganze Tage) – nur darin wird abgeglichen; ältere Einträge bleiben eingefroren
@@ -122,12 +131,12 @@ Deno.serve(async (req) => {
       if (!ex) {
         const { error } = await sb.from("entries").insert({
           ...row, user_id: user.id, source: "untis", external_uid: uid, category_id: catFor(e) ?? null,
-          note: [e.summary || "Aufsicht/Termin", e.description].filter(Boolean).join(" · "),
+          note: [e.summary || e.location || "Termin", e.description].filter(Boolean).join(" · "),
         });
         if (error) throw error;
         inserted++;
       } else if (!ex.user_modified) {
-        const { error } = await sb.from("entries").update(row).eq("id", ex.id);
+        const { error } = await sb.from("entries").update({ ...row, category_id: catFor(e) ?? null }).eq("id", ex.id);
         if (error) throw error;
         updated++;
       }

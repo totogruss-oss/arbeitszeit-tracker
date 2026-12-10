@@ -173,3 +173,38 @@ export function heatmap(segs) {
   }
   return grid;
 }
+
+// ---------- Deputat (Unterrichtsverpflichtung, Untis-Logik) ----------
+// § 3 Abs. 1 Satz 2 Nds. ArbZVO-Schule: Eine Unterrichtsstunde wird mit 45 Minuten berechnet.
+// Faktor = tatsächliche Minuten ÷ 45  →  40 Min. = 0,889 · 30 Min. = 0,667 · 80 Min. = 1,778
+export const DEFAULT_DEPUTAT = {
+  regelstunden: 24.5,
+  einheit_min: 45,
+  anrechnungen: [{ name: "Jahrgangsleitung", std: 3 }, { name: "IT-/KI-Beauftragung", std: 2 }],
+  kategorien: ["Unterricht", "Verfügung (Vertretungsbereitschaft)"],
+};
+export const unitFactor = (minutes, einheit = 45) => minutes / einheit;
+export const anrechnungSumme = (dep) => (dep?.anrechnungen ?? []).reduce((a, x) => a + (+x.std || 0), 0);
+
+/**
+ * Deputatsstunden (45-Min.-Einheiten) aus WebUntis-Einträgen im Zeitraum.
+ * Zählt nur source = 'untis', status = 'ok', Kategorie in catIds. Ausfälle zählen nicht.
+ */
+export function deputatUnits(entries, from, to, catIds, einheit = 45) {
+  let units = 0, minutes = 0, count = 0;
+  for (const e of entries) {
+    if (e.source !== "untis" || e.status === "ausfall" || !catIds.has(e.category_id) || !e.end_at) continue;
+    const s = new Date(e.start_at), en = new Date(e.end_at);
+    if (s < from || s >= to) continue;
+    const m = (en - s) / MIN;
+    minutes += m; units += m / einheit; count++;
+  }
+  return { units, minutes, count };
+}
+
+/** Wochenbilanz: gehaltene Einheiten + Anrechnung − Regelstundenzahl (anteilig bei Feiertagen nicht korrigiert). */
+export function deputatBilanz(units, dep) {
+  const anr = anrechnungSumme(dep);
+  const regel = +dep?.regelstunden || 24.5;
+  return { units, anr, regel, ist: units + anr, saldo: units + anr - regel };
+}

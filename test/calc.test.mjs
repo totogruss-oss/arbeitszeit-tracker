@@ -53,3 +53,23 @@ assert.equal(hm[1][8], 30); assert.equal(hm[1][9], 30);
 // 10) KW
 assert.equal(C.isoWeek(new Date(2026, 11, 7)), 50);
 console.log("Alle Rechentests bestanden ✔");
+
+// 11) Deputat: 40 Min. = 0,889 · 30 Min. = 0,667 · Ausfall & andere Kategorien zählen nicht
+{
+  const U = (id, s, e, cat, status = "ok") => ({ id, start_at: iso(s), end_at: iso(e), category_id: cat, source: "untis", status });
+  const ents = [
+    U(1, "2026-12-07T07:55", "2026-12-07T09:15", "unt"),      // 80 Min. = 1,778
+    U(2, "2026-12-07T13:05", "2026-12-07T13:35", "vfg"),      // 30 Min. = 0,667
+    U(3, "2026-12-08T07:55", "2026-12-08T09:15", "unt", "ausfall"),
+    U(4, "2026-12-08T09:15", "2026-12-08T09:35", "aufs"),     // Aufsicht zählt nicht
+    { ...U(5, "2026-12-08T10:00", "2026-12-08T10:40", "unt"), source: "manual" },
+  ];
+  const r = C.deputatUnits(ents, new Date(2026, 11, 7), new Date(2026, 11, 14), new Set(["unt", "vfg"]));
+  assert.equal(Math.round(r.units * 1000) / 1000, 2.444);
+  assert.equal(Math.round(C.unitFactor(40) * 1000) / 1000, 0.889);
+  assert.equal(Math.round(C.unitFactor(30) * 1000) / 1000, 0.667);
+  // Beispiel Stundenverteilung 24/25: 17,16 Einheiten (gerundete Faktoren) + 5 Anrechnung − 24,5 = −2,34
+  const b = C.deputatBilanz(17.16, C.DEFAULT_DEPUTAT);
+  assert.equal(Math.round(b.saldo * 100) / 100, -2.34);
+}
+console.log("Deputat-Tests bestanden ✔");

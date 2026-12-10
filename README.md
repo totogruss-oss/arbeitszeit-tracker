@@ -19,6 +19,8 @@ Persönliche Arbeitszeiterfassung für eine Lehrkraft (IGS, Niedersachsen). Eine
   - **Heute:** Timer, Tages- und Wochensaldo, Einträge
   - **Woche:** Kalenderraster, Ist/Soll, Tätigkeiten
   - **Trends:** Wochensäulen gegen Soll, Heatmap Wochentag × Uhrzeit, Anteile für Abend, Wochenende, Ferien und KI
+- **Deputat (Untis-Logik):** Wochenbilanz der Unterrichtsverpflichtung in 45-Minuten-Einheiten. Faktor = Minuten ÷ 45, also 40 Min. = 0,889 und 30 Min. = 0,667. Dazu kommen die Anrechnungsstunden, abgezogen wird die Regelstundenzahl (§ 3 Nds. ArbZVO-Schule).
+- **Rechenregeln & Dokumentation:** eigene Seite in der App (Einstellungen → ⓘ). Sie erklärt beide Konten, die Faktoren und die Untis-Vertretungsabrechnung und enthält eine Prüf-Checkliste. Persönliche Abrechnungen liegen nur in der Datenbank.
 - **CSV-Export** aller Einträge.
 
 ## Aufbau
@@ -26,7 +28,8 @@ Persönliche Arbeitszeiterfassung für eine Lehrkraft (IGS, Niedersachsen). Eine
 | Datei | Zweck |
 |---|---|
 | `index.html`, `styles.css`, `app.js` | Oberfläche (ohne Build-Schritt) |
-| `calc.js` | reine Rechenlogik: Zeitscheiben, Soll, Feiertage, Ferien |
+| `calc.js` | reine Rechenlogik: Zeitscheiben, Soll, Feiertage, Ferien, Deputat |
+| `docs.js` | Seite „Rechenregeln“ (allgemeine Regeln; persönliche Werte kommen aus der Datenbank) |
 | `config.js` | Supabase-URL und *öffentlicher* Schlüssel; die Daten schützt Row Level Security |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installierbare PWA |
 | `supabase/functions/untis-sync/` | Edge Function für den WebUntis-Abgleich |

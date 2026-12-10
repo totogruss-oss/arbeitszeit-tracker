@@ -1,6 +1,7 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import * as C from "./calc.js";
+import { renderDocs } from "./docs.js";
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 
@@ -107,10 +108,16 @@ async function loadSettings() {
   if (!data) {
     const ins = await sb.from("settings").insert({
       target_model: "jahr", weekly_target_hours: 40,
-      params: { annual_hours: 1770, ferien: DEFAULT_FERIEN, untis_map: { Vfg: "Verfügung (Vertretungsbereitschaft)" }, regelstunden: 24.5, anrechnung: 0 },
+      params: { annual_hours: 1770, ferien: DEFAULT_FERIEN, untis_map: { Vfg: "Verfügung (Vertretungsbereitschaft)" }, deputat: C.DEFAULT_DEPUTAT },
     }).select().single();
     if (ins.error) throw ins.error;
     data = ins.data;
+  }
+  if (!data.params?.deputat) { // Migration: Deputat-Parameter nachrüsten
+    const params = { ...(data.params ?? {}), deputat: C.DEFAULT_DEPUTAT };
+    delete params.regelstunden; delete params.anrechnung;
+    const up = await sb.from("settings").update({ params }).eq("user_id", data.user_id).select().single();
+    if (!up.error) data = up.data;
   }
   S.settings = data;
 }
@@ -141,7 +148,7 @@ document.addEventListener("visibilitychange", () => {
 let renderSeq = 0;
 async function render() {
   const seq = ++renderSeq;
-  const views = { today: renderToday, week: renderWeek, trends: renderTrends, settings: renderSettings };
+  const views = { today: renderToday, week: renderWeek, trends: renderTrends, settings: renderSettings, docs: async () => { setTitle("Rechenregeln", "Deputat & Abrechnung"); return renderDocs(S.settings); } };
   try {
     const html = await views[S.view]();
     if (seq !== renderSeq) return;
@@ -357,12 +364,31 @@ async function renderWeek() {
         ${sum.total ? `<div class="stackbar">${bar}</div><table class="simple" style="margin-top:.6rem">${rows}</table>` : '<p class="muted">Noch keine Zeiten in dieser Woche.</p>'}
       </div>
     </div>
+    ${deputatCard(entries, ws, we)}
     <div class="card" style="overflow-x:auto">
       <div class="week-grid" style="min-width:620px">
         ${heads}
         <div class="wg-hours" style="height:${H}px">${hours}</div>
         ${cols}
       </div>
+    </div>`;
+}
+
+function deputatCard(entries, from, to) {
+  const dep = S.settings.params?.deputat ?? C.DEFAULT_DEPUTAT;
+  const ids = new Set(S.cats.filter((c) => (dep.kategorien ?? []).includes(c.name)).map((c) => c.id));
+  const r = C.deputatUnits(entries, from, to, ids, +dep.einheit_min || 45);
+  const b = C.deputatBilanz(r.units, dep);
+  const n3 = (v) => v.toLocaleString("de-DE", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  return `<div class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem"><h3 style="margin:0">Deputat (Untis-Logik)</h3><button class="btn small" data-open-docs>ⓘ Rechenregeln</button></div>
+      <div class="day-summary" style="margin-top:.6rem">
+        <div><div class="muted small">Unterricht (${r.count} Einheiten, ${C.fmtDur(r.minutes)} h)</div><div class="big">${n3(b.units)}</div></div>
+        <div><div class="muted small">+ Anrechnung</div><div class="big muted">${n3(b.anr)}</div></div>
+        <div><div class="muted small">− Verpflichtung</div><div class="big muted">${n3(b.regel)}</div></div>
+        <div><div class="muted small">= Wochensaldo</div><div class="big ${b.saldo >= 0 ? "saldo-pos" : "saldo-neg"}">${b.saldo >= 0 ? "+" : "−"}${n3(Math.abs(b.saldo))}</div></div>
+      </div>
+      <p class="small muted">Faktor = Minuten ÷ 45 (40 Min. = 0,889 · 30 Min. = 0,667). Nur WebUntis-Stunden, Ausfälle zählen nicht. In Ferien- und Feiertagswochen ist der Saldo naturgemäß negativ.</p>
     </div>`;
 }
 
@@ -470,7 +496,7 @@ async function renderTrends() {
 // ---------------- Einstellungen ----------------
 async function renderSettings() {
   setTitle("Einstellungen", S.user?.email ?? "");
-  const st = S.settings, p = st.params ?? {};
+  const st = S.settings, p = st.params ?? {}, dep = p.deputat ?? C.DEFAULT_DEPUTAT;
   const sy = C.schoolYearStart(new Date());
   const days = C.schoolDaysInYear(sy, C.parseFerien(p.ferien));
   const perDay = ((p.annual_hours ?? 1770) * 60) / (days || 1);
@@ -484,20 +510,33 @@ async function renderSettings() {
 
   return `
     <div class="card">
-      <h3>Soll-Arbeitszeit</h3>
+      <button class="btn primary" data-open-docs style="width:100%">ⓘ Rechenregeln &amp; Dokumentation</button>
+    </div>
+
+    <div class="card">
+      <h3>Deputat (Unterrichtsverpflichtung)</h3>
+      <div class="row2">
+        <label>Regelstundenzahl (Std./Woche)<input type="number" step="0.5" id="d-regel" value="${dep.regelstunden ?? 24.5}"></label>
+        <label>Minuten je Unterrichtsstunde<input type="number" step="1" id="d-einheit" value="${dep.einheit_min ?? 45}"></label>
+      </div>
+      <label style="margin-top:.6rem">Anrechnungsstunden (je Zeile „Funktion = Stunden“)<textarea id="d-anr" style="min-height:4.5rem">${esc((dep.anrechnungen ?? []).map((a) => `${a.name} = ${String(a.std).replace(".", ",")}`).join("\n"))}</textarea></label>
+      <div class="small muted" style="margin:.6rem 0 .3rem">Zählt fürs Deputat:</div>
+      ${S.cats.filter((c) => !c.archived).map((c) => `<label class="check small"><input type="checkbox" data-depcat="${esc(c.name)}" ${(dep.kategorien ?? []).includes(c.name) ? "checked" : ""}> ${esc(c.name)}</label>`).join("")}
+      <div class="settings-actions"><button class="btn primary" id="d-save">Speichern</button></div>
+    </div>
+
+    <div class="card">
+      <h3>Soll-Arbeitszeit (Zeitstunden)</h3>
       <label class="check"><input type="radio" name="model" value="jahr" ${st.target_model === "jahr" ? "checked" : ""}> Jahresmodell: Jahresarbeitszeit auf Schultage verteilt (Ferien = Soll 0)</label>
       <label class="check" style="margin-top:.4rem"><input type="radio" name="model" value="woche" ${st.target_model === "woche" ? "checked" : ""}> Wochenmodell: jede Woche gleich (auch in den Ferien)</label>
       <div class="row2" style="margin-top:.8rem">
         <label>Jahresarbeitszeit (h)<input type="number" step="1" id="s-annual" value="${p.annual_hours ?? 1770}"></label>
         <label>Wochenarbeitszeit (h)<input type="number" step="0.5" id="s-weekly" value="${st.weekly_target_hours}"></label>
-        <label>Regelstunden<input type="number" step="0.5" id="s-regel" value="${p.regelstunden ?? 24.5}"></label>
-        <label>Anrechnungsstunden<input type="number" step="0.5" id="s-anr" value="${p.anrechnung ?? 0}"></label>
       </div>
       <div class="kv small" style="margin-top:.8rem">
         <span>Schultage im Schuljahr ${sy.getFullYear()}/${String(sy.getFullYear() + 1).slice(2)}</span><b>${days}</b>
         <span>Soll je Schultag (Jahresmodell)</span><b>${C.fmtDur(perDay)} h</b>
         <span>Soll je volle Schulwoche</span><b>${C.fmtDur(perDay * 5)} h</b>
-        <span>Zu unterrichten (Regel − Anrechnung)</span><b>${((p.regelstunden ?? 24.5) - (p.anrechnung ?? 0)).toLocaleString("de-DE")} Std.</b>
       </div>
       <p class="small muted">Platzhalterwerte – die genaue Formel (Erlasslage Niedersachsen) folgt. Jahresarbeitszeit 1.770 h ist eine Annahme.</p>
       <label style="margin-top:.6rem">Ferien (je Zeile „TT.MM.JJJJ - TT.MM.JJJJ“ oder ein Tag; # = Kommentar)<textarea id="s-ferien">${esc(p.ferien ?? "")}</textarea></label>
@@ -685,7 +724,7 @@ function bindView() {
     try {
       await saveSettings(
         { target_model: v.querySelector('input[name="model"]:checked').value, weekly_target_hours: +$("#s-weekly").value || 40 },
-        { annual_hours: +$("#s-annual").value || 1770, regelstunden: +$("#s-regel").value, anrechnung: +$("#s-anr").value, ferien: $("#s-ferien").value },
+        { annual_hours: +$("#s-annual").value || 1770, ferien: $("#s-ferien").value },
       );
       toast("Gespeichert"); render();
     } catch (e) { fail(e); }
@@ -717,6 +756,17 @@ function bindView() {
     await loadCats(); render();
   });
   $("#s-csv", v)?.addEventListener("click", exportCsv);
+  v.querySelectorAll("[data-open-docs]").forEach((b) => b.addEventListener("click", () => { S.prevView = S.view; S.view = "docs"; render(); window.scrollTo(0, 0); }));
+  $("#docs-back", v)?.addEventListener("click", () => { S.view = S.prevView ?? "settings"; render(); });
+  $("#d-save", v)?.addEventListener("click", async () => {
+    const anrechnungen = $("#d-anr").value.split("\n").map((l) => l.split("=").map((x) => x.trim()))
+      .filter((x) => x.length === 2 && x[0] && x[1]).map(([name, std]) => ({ name, std: parseFloat(std.replace(",", ".")) || 0 }));
+    const kategorien = [...v.querySelectorAll("[data-depcat]")].filter((x) => x.checked).map((x) => x.dataset.depcat);
+    try {
+      await saveSettings({}, { deputat: { regelstunden: parseFloat($("#d-regel").value) || 24.5, einheit_min: +$("#d-einheit").value || 45, anrechnungen, kategorien } });
+      toast("Gespeichert"); render();
+    } catch (e) { fail(e); }
+  });
   $("#s-logout", v)?.addEventListener("click", async () => { await sb.auth.signOut(); location.reload(); });
 }
 
