@@ -68,14 +68,14 @@ export function renderDocs(settings) {
         <tr><td><b>Summe Anrechnung</b></td><td class="num"><b>${num(anrSum, 1)} Std.</b></td></tr>
         <tr><td>Verfügbar für Unterricht (${num(regel, 1)} − ${num(anrSum, 1)})</td><td class="num">${num(regel - anrSum, 1)} Std.</td></tr>
       </table>
-      <p class="small muted">Jahrgangsleitung an IGS: 3 Anrechnungsstunden (Anlage 1 zu § 12 Abs. 1 Nds. ArbZVO-Schule). Die IT-Beauftragung wird aus den schulischen Anrechnungsstunden vergeben (Höhe laut deinem Einsatzwunsch 2024/25, für das laufende Schuljahr prüfen). Anpassen unter Einstellungen → Deputat.</p>
+      <p class="small muted">Jahrgangsleitung an IGS: 3 Anrechnungsstunden (Anlage 1 zu § 12 Abs. 1 Nds. ArbZVO-Schule). Die IT-/KI-Beauftragung wird aus den schulischen Anrechnungsstunden vergeben. Die Höhe ist für das laufende Schuljahr bestätigt. Sitzungen der erweiterten Schulleitung bringen keine Anrechnung. Sie kommen zusätzlich hinzu und erscheinen deshalb nur in der Arbeitszeit, nicht im Deputat. Anpassen unter Einstellungen → Deputat.</p>
     </div>
 
     <div class="card doc">
       <h3>4 · Wochenbilanz (so rechnet der Tracker)</h3>
       <p><b>Σ (gehaltene Minuten ÷ 45) + Anrechnungsstunden − ${num(regel, 1)} = Plus/Minus</b></p>
       <ul class="small">
-        <li>Gezählt werden nur WebUntis-Einträge der Tätigkeiten ${esc((dep.kategorien ?? []).join(", ") || "–")}. Pausenaufsichten, Konferenzen und Projekttage zählen nicht.</li>
+        <li>Gezählt werden nur WebUntis-Einträge der Tätigkeiten ${esc((dep.kategorien ?? []).join(", ") || "–")}. Pausenaufsichten, Konferenzen, Sitzungen der erweiterten Schulleitung und Projekttage zählen nicht.</li>
         <li>Als „Ausfall“ markierte Stunden zählen nicht. Der WebUntis-Feed kennt den Grund nicht. Ob ein Ausfall in der Abrechnung gegen dich zählt, siehst du nur dort (Punkt 5).</li>
         <li>Beispiel Stundenverteilung 2024/25: 20 gehaltene Stunden ergeben gewichtet 17,16, plus 5 Anrechnung = 22,16. Das sind −2,34 je Woche.</li>
       </ul>
