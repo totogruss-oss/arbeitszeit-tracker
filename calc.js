@@ -208,3 +208,14 @@ export function deputatBilanz(units, dep) {
   const regel = +dep?.regelstunden || 24.5;
   return { units, anr, regel, ist: units + anr, saldo: units + anr - regel };
 }
+
+// ---------- WebUntis-Link ----------
+// Gleiche Regel wie in supabase/functions/untis-sync/index.ts
+// Nur https-Adressen von webuntis.com (samt Unterdomains), ohne Zugangsdaten und ohne eigenen Port
+export function isUntisUrl(value) {
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" && !u.username && !u.password && !u.port
+      && (u.hostname === "webuntis.com" || u.hostname.endsWith(".webuntis.com"));
+  } catch { return false; }
+}

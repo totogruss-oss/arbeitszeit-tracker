@@ -31,11 +31,18 @@ Persönliche Arbeitszeiterfassung für eine Lehrkraft (IGS, Niedersachsen). Eine
 | `calc.js` | reine Rechenlogik: Zeitscheiben, Soll, Feiertage, Ferien, Deputat |
 | `docs.js` | Seite „Rechenregeln“ (allgemeine Regeln; persönliche Werte kommen aus der Datenbank) |
 | `config.js` | Supabase-URL und *öffentlicher* Schlüssel; die Daten schützt Row Level Security |
+| `vendor/` | Supabase-Bibliothek 2.121.0, fest eingebunden (npm-Paket `@supabase/supabase-js`, Datei `dist/umd/supabase.js`) |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installierbare PWA |
 | `supabase/functions/untis-sync/` | Edge Function für den WebUntis-Abgleich |
 | `test/calc.test.mjs` | Tests: `TZ=Europe/Berlin node test/calc.test.mjs` |
 
 Der WebUntis-Link enthält einen persönlichen Schlüssel. Er steht nur in der Datenbank (Tabelle `settings`, nur für den eigenen Login lesbar) und nie im Repository.
+
+Der Abgleich ruft nur `https`-Adressen von `webuntis.com` ab.
+
+## Konten
+
+Die App bietet keine Registrierung an. Wirksam gesperrt sind neue Konten erst, wenn sie im Supabase-Projekt abgeschaltet sind (Authentication → „Allow new users to sign up“ aus). Der öffentliche Schlüssel allein verhindert das nicht.
 
 ## Installieren
 

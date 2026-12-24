@@ -1,9 +1,9 @@
-import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 import * as C from "./calc.js";
 import { renderDocs } from "./docs.js";
 
-const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+// Bibliothek liegt mit fester Version in vendor/ und wird in index.html vor app.js geladen
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 
 const DEFAULT_CATS = [
   ["Unterricht", "#2563eb", true],
@@ -51,26 +51,14 @@ function toast(msg, ms = 2600) {
 function fail(err) { console.error(err); toast("Fehler: " + (err?.message ?? err), 5000); }
 
 // ---------------- Auth ----------------
-let registerMode = false;
-$("#login-toggle").addEventListener("click", () => {
-  registerMode = !registerMode;
-  $("#login-submit").textContent = registerMode ? "Konto anlegen" : "Anmelden";
-  $("#login-toggle").textContent = registerMode ? "Schon ein Konto? Anmelden" : "Noch kein Konto? Registrieren";
-  $("#login-pass").autocomplete = registerMode ? "new-password" : "current-password";
-});
+// Nur Anmeldung. Neue Konten sind nicht vorgesehen; gesperrt werden sie in Supabase (siehe README).
 $("#login-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const email = $("#login-email").value.trim(), password = $("#login-pass").value;
   const msg = $("#login-msg");
   msg.className = "msg"; msg.textContent = "";
-  const { data, error } = registerMode
-    ? await sb.auth.signUp({ email, password })
-    : await sb.auth.signInWithPassword({ email, password });
-  if (error) { msg.textContent = error.message; return; }
-  if (registerMode && !data.session) {
-    msg.className = "msg ok";
-    msg.textContent = "Bestätigungs-Mail verschickt. Link öffnen, dann hier anmelden.";
-  }
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  if (error) msg.textContent = error.message;
 });
 
 sb.auth.onAuthStateChange((_evt, session) => {
@@ -568,6 +556,12 @@ async function renderSettings() {
     </div>`;
 }
 
+// Link aus dem Eingabefeld; der Server prüft beim Abgleich noch einmal selbst
+function readUntisUrl() {
+  const url = $("#s-untis").value.trim();
+  if (url && !C.isUntisUrl(url)) throw new Error("Der Link muss mit https:// beginnen und zu webuntis.com gehören.");
+  return url || null;
+}
 async function saveSettings(patch, paramsPatch) {
   const params = { ...(S.settings.params ?? {}), ...(paramsPatch ?? {}) };
   const { data, error } = await sb.from("settings").update({ ...patch, params }).eq("user_id", S.user.id).select().single();
@@ -731,10 +725,10 @@ function bindView() {
   });
   const readMap = () => Object.fromEntries($("#s-map").value.split("\n").map((l) => l.split("=").map((x) => x.trim())).filter((p) => p.length === 2 && p[0] && p[1]));
   $("#s-untis-save", v)?.addEventListener("click", async () => {
-    try { await saveSettings({ untis_ical_url: $("#s-untis").value.trim() || null }, { untis_map: readMap() }); toast("Gespeichert"); } catch (e) { fail(e); }
+    try { await saveSettings({ untis_ical_url: readUntisUrl() }, { untis_map: readMap() }); toast("Gespeichert"); } catch (e) { fail(e); }
   });
   $("#s-sync", v)?.addEventListener("click", async () => {
-    try { await saveSettings({ untis_ical_url: $("#s-untis").value.trim() || null }, { untis_map: readMap() }); await syncUntis(true); } catch (e) { fail(e); }
+    try { await saveSettings({ untis_ical_url: readUntisUrl() }, { untis_map: readMap() }); await syncUntis(true); } catch (e) { fail(e); }
   });
   v.querySelectorAll(".cat-row[data-cat] input").forEach((inp) => inp.addEventListener("change", async () => {
     const id = inp.closest("[data-cat]").dataset.cat;

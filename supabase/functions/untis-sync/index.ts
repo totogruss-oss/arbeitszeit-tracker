@@ -1,7 +1,7 @@
 // untis-sync: liest den persönlichen WebUntis-iCal-Export (URL in settings.untis_ical_url)
 // und gleicht ihn mit public.entries (source = 'untis') ab.
 // Läuft mit dem JWT des Nutzers, d. h. alle Zugriffe unterliegen RLS.
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -66,6 +66,29 @@ function parseIcs(text: string): Ev[] {
   return out;
 }
 
+// Gleiche Regel wie in calc.js
+// Nur https-Adressen von webuntis.com (samt Unterdomains), ohne Zugangsdaten und ohne eigenen Port
+function isUntisUrl(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" && !u.username && !u.password && !u.port
+      && (u.hostname === "webuntis.com" || u.hostname.endsWith(".webuntis.com"));
+  } catch { return false; }
+}
+// Feed laden; Weiterleitungen nur folgen, wenn auch das Ziel zu webuntis.com gehört
+async function fetchFeed(start: string): Promise<Response> {
+  let url = start;
+  for (let i = 0; i < 4; i++) {
+    if (!isUntisUrl(url)) throw new Error("Nur https-Links von webuntis.com sind erlaubt.");
+    const res = await fetch(url, { redirect: "manual" });
+    const target = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (!target) return res;
+    await res.body?.cancel();
+    url = new URL(target, url).href;
+  }
+  throw new Error("Zu viele Weiterleitungen bei WebUntis.");
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
@@ -81,7 +104,8 @@ Deno.serve(async (req) => {
     const url = settings?.untis_ical_url;
     if (!url) return json({ error: "Kein WebUntis-iCal-Link hinterlegt (Einstellungen)." }, 400);
 
-    const res = await fetch(url);
+    if (!isUntisUrl(url)) return json({ error: "Nur https-Links von webuntis.com sind erlaubt (Einstellungen)." }, 400);
+    const res = await fetchFeed(url);
     if (!res.ok) return json({ error: `WebUntis antwortet mit ${res.status}` }, 502);
     const events = parseIcs(await res.text());
     if (events.length === 0) return json({ error: "Feed leer – nichts geändert." }, 200);

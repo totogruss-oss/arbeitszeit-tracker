@@ -23,7 +23,6 @@
         <label>E-Mail<input type="email" id="login-email" autocomplete="username" required></label>
         <label>Passwort<input type="password" id="login-pass" autocomplete="current-password" minlength="8" required></label>
         <button type="submit" class="btn primary" id="login-submit">Anmelden</button>
-        <button type="button" class="btn link" id="login-toggle">Noch kein Konto? Registrieren</button>
         <p id="login-msg" class="msg"></p>
       </form>
     </div>
@@ -68,6 +67,7 @@
 
   <div id="toast" class="toast"></div>
 
+  <script src="vendor/supabase-js-2.121.0.js"></script>
   <script type="module" src="app.js"></script>
   <script>
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
