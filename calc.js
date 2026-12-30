@@ -209,6 +209,25 @@ export function deputatBilanz(units, dep) {
   return { units, anr, regel, ist: units + anr, saldo: units + anr - regel };
 }
 
+// ---------- Farben ----------
+const luminance = (rgb) => {
+  const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const hexToRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+export const contrastToWhite = (hex) => 1.05 / (luminance(hexToRgb(hex)) + 0.05);
+
+/** Dunkelt eine Farbe nur so weit ab, dass weiße Schrift darauf lesbar ist (Kontrast mind. 4,5:1). */
+export function readableOnWhiteText(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex ?? "")) return "#64748b";
+  const rgb = hexToRgb(hex);
+  for (let f = 1; f > 0; f -= 0.02) {
+    const out = "#" + rgb.map((v) => Math.round(v * f).toString(16).padStart(2, "0")).join("");
+    if (contrastToWhite(out) >= 4.5) return out;
+  }
+  return "#000000";
+}
+
 // ---------- WebUntis-Link ----------
 // Gleiche Regel wie in supabase/functions/untis-sync/index.ts
 // Nur https-Adressen von webuntis.com (samt Unterdomains), ohne Zugangsdaten und ohne eigenen Port

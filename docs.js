@@ -35,7 +35,7 @@ export function renderDocs(settings) {
   const abr = settings?.params?.abrechnungen ?? [];
 
   return `
-    <div class="week-nav"><button class="btn small" id="docs-back">‹ Zurück</button></div>
+    <div class="week-nav"><button class="btn small" id="docs-back">Zurück</button></div>
 
     <div class="card doc">
       <h3>1 · Zwei Konten – nicht verwechseln</h3>

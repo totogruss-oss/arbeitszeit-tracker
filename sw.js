@@ -1,5 +1,5 @@
 // Service Worker: App-Hülle offline verfügbar, Daten immer live von Supabase.
-const CACHE = "az-v5";
+const CACHE = "az-v6";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "calc.js", "docs.js", "config.js", "vendor/supabase-js-2.121.0.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {

@@ -23,7 +23,7 @@
         <label>E-Mail<input type="email" id="login-email" autocomplete="username" required></label>
         <label>Passwort<input type="password" id="login-pass" autocomplete="current-password" minlength="8" required></label>
         <button type="submit" class="btn primary" id="login-submit">Anmelden</button>
-        <p id="login-msg" class="msg"></p>
+        <p id="login-msg" class="msg" role="alert"></p>
       </form>
     </div>
   </div>
@@ -34,11 +34,11 @@
       <div class="topbar-sub" id="view-sub"></div>
     </header>
     <main id="view"></main>
-    <nav class="tabbar">
-      <button data-view="today" class="active"><span class="ti">⏱</span>Heute</button>
-      <button data-view="week"><span class="ti">▦</span>Woche</button>
-      <button data-view="trends"><span class="ti">📈</span>Trends</button>
-      <button data-view="settings"><span class="ti">⚙</span>Einstellungen</button>
+    <nav class="tabbar" aria-label="Ansichten">
+      <button data-view="today" class="active" aria-current="page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 1.5M9.5 2.8h5M12 2.8V6"/></svg>Heute</button>
+      <button data-view="week"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 2.8v4M16 2.8v4M9.2 10v10.5M14.8 10v10.5"/></svg>Woche</button>
+      <button data-view="trends"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 3.5v14a3 3 0 0 0 3 3h14M7.5 15l4-4.5 3 3 5.5-6.5"/></svg>Trends</button>
+      <button data-view="settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7h8M17.5 7h3M3.5 17h3M12.5 17h8"/><circle cx="14.5" cy="7" r="3"/><circle cx="9.5" cy="17" r="3"/></svg>Einstellungen</button>
     </nav>
   </div>
 
@@ -65,7 +65,7 @@
     </form>
   </dialog>
 
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast" role="status"></div>
 
   <script src="vendor/supabase-js-2.121.0.js"></script>
   <script type="module" src="app.js"></script>

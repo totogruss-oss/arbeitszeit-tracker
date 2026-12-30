@@ -35,20 +35,43 @@ const S = {
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const catById = (id) => S.cats.find((c) => c.id === id);
-const catColor = (id) => catById(id)?.color ?? "#94a3b8";
+const catColor = (id) => C.readableOnWhiteText(catById(id)?.color);
+// Trennstellen für lange Wörter, damit Namen in schmale Flächen passen (nur Anzeige)
+const nameHtml = (name) => esc(name)
+  .replace(/(Vertretungs)(?=bereitschaft)|(Dienst)(?=besprechung)|(Nach)(?=bereitung)|(Jahrgangs)(?=leitung)/g, "$&&shy;")
+  .replace(/\//g, "/<wbr>");
+const icon = (path) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
+const IC = { prev: icon('<path d="M14.5 6l-6 6 6 6"/>'), next: icon('<path d="M9.5 6l6 6-6 6"/>'), stop: icon('<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>') };
 const catName = (id) => catById(id)?.name ?? "Ohne Kategorie";
 const hm = (d) => `${C.pad(d.getHours())}:${C.pad(d.getMinutes())}`;
 const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const fmtDate = (d, opts = { weekday: "long", day: "numeric", month: "long" }) => d.toLocaleDateString("de-DE", opts);
 
-function toast(msg, ms = 2600) {
+function toast(msg, ms = 2600, action = null) {
   const t = $("#toast");
   t.textContent = msg;
+  if (action) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = action.label;
+    b.addEventListener("click", () => { t.classList.remove("show"); action.run(); });
+    t.append(b);
+  }
   t.classList.add("show");
   clearTimeout(toast._t);
   toast._t = setTimeout(() => t.classList.remove("show"), ms);
 }
-function fail(err) { console.error(err); toast("Fehler: " + (err?.message ?? err), 5000); }
+const isOffline = (err) => !navigator.onLine || /failed to fetch|networkerror|load failed/i.test(err?.message ?? "");
+function fail(err) {
+  console.error(err);
+  toast(isOffline(err) ? "Keine Verbindung. Bitte Internet prüfen und noch einmal versuchen." : "Fehler: " + (err?.message ?? err), 5000);
+}
+function loginError(err) {
+  if (isOffline(err)) return "Keine Verbindung. Bitte Internet prüfen und noch einmal versuchen.";
+  if (err.code === "invalid_credentials" || /invalid login/i.test(err.message)) return "E-Mail oder Passwort stimmt nicht. Bitte noch einmal prüfen.";
+  if (err.code === "email_not_confirmed" || /not confirmed/i.test(err.message)) return "Diese E-Mail-Adresse ist noch nicht bestätigt. Bitte den Link in der Bestätigungsmail öffnen.";
+  if (err.status === 429) return "Zu viele Versuche. Bitte ein paar Minuten warten.";
+  return "Anmeldung gerade nicht möglich. Bitte später noch einmal versuchen.";
+}
 
 // ---------------- Auth ----------------
 // Nur Anmeldung. Neue Konten sind nicht vorgesehen; gesperrt werden sie in Supabase (siehe README).
@@ -57,8 +80,13 @@ $("#login-form").addEventListener("submit", async (ev) => {
   const email = $("#login-email").value.trim(), password = $("#login-pass").value;
   const msg = $("#login-msg");
   msg.className = "msg"; msg.textContent = "";
-  const { error } = await sb.auth.signInWithPassword({ email, password });
-  if (error) msg.textContent = error.message;
+  const btn = $("#login-submit");
+  btn.disabled = true; btn.textContent = "Anmelden …";
+  try {
+    const { error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) { console.error(error); msg.textContent = loginError(error); }
+  } catch (e) { msg.textContent = loginError(e); }
+  finally { btn.disabled = false; btn.textContent = "Anmelden"; }
 });
 
 sb.auth.onAuthStateChange((_evt, session) => {
@@ -112,7 +140,7 @@ async function loadSettings() {
 async function loadRunning() {
   const { data, error } = await sb.from("entries").select("*").is("end_at", null).maybeSingle();
   if (error) throw error;
-  S.running = data;
+  S.running = hiddenIds.has(data?.id) ? null : data;
 }
 async function fetchEntries(from, to) {
   const { data, error } = await sb.from("entries").select("*")
@@ -120,17 +148,55 @@ async function fetchEntries(from, to) {
     .or(`end_at.gt."${from.toISOString()}",end_at.is.null`)
     .order("start_at");
   if (error) throw error;
-  return data;
+  return data.filter((e) => !hiddenIds.has(e.id));
+}
+
+// ---------------- Löschen mit „Rückgängig“ ----------------
+// Der Eintrag verschwindet sofort aus der Ansicht, wird aber erst nach Ablauf der Frist in der Datenbank gelöscht.
+const UNDO_MS = 6000;
+const hiddenIds = new Set();
+let pendingDelete = null, deleteRun = Promise.resolve();
+function deleteWithUndo(entry) {
+  flushDelete();
+  pendingDelete = { entry, timer: setTimeout(flushDelete, UNDO_MS) };
+  hiddenIds.add(entry.id);
+  if (S.running?.id === entry.id) S.running = null;
+  toast("Eintrag gelöscht", UNDO_MS, { label: "Rückgängig", run: () => undoDelete(entry) });
+  render();
+}
+function undoDelete(entry) {
+  if (pendingDelete?.entry.id !== entry.id) { toast("Der Eintrag ist bereits endgültig gelöscht."); return; }
+  clearTimeout(pendingDelete.timer);
+  pendingDelete = null;
+  hiddenIds.delete(entry.id);
+  if (!entry.end_at) S.running = entry;
+  toast("Eintrag wiederhergestellt");
+  render();
+}
+// Vor allen weiteren Schreibvorgängen und beim Verlassen der App aufrufen
+function flushDelete() {
+  if (!pendingDelete) return deleteRun;
+  const { entry, timer } = pendingDelete;
+  clearTimeout(timer);
+  pendingDelete = null; // ab hier kein Rückgängig mehr
+  $("#toast button")?.closest(".toast").classList.remove("show");
+  deleteRun = deleteRun.then(async () => {
+    const { error } = await sb.from("entries").delete().eq("id", entry.id);
+    hiddenIds.delete(entry.id);
+    if (error) { fail(error); await loadRunning(); render(); }
+  }).catch((e) => { hiddenIds.delete(entry.id); fail(e); });
+  return deleteRun;
 }
 
 // ---------------- Navigation ----------------
 document.querySelectorAll(".tabbar button").forEach((b) => b.addEventListener("click", () => {
   S.view = b.dataset.view;
-  document.querySelectorAll(".tabbar button").forEach((x) => x.classList.toggle("active", x === b));
+  document.querySelectorAll(".tabbar button").forEach((x) => { x.classList.toggle("active", x === b); if (x === b) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current"); });
   render();
 }));
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && S.user) loadRunning().then(render).catch(fail);
+  if (document.visibilityState === "hidden") flushDelete();
+  else if (S.user) flushDelete().then(loadRunning).then(render).catch(fail);
 });
 
 let renderSeq = 0;
@@ -149,6 +215,7 @@ function setTitle(title, sub = "") { $("#view-title").textContent = title; $("#v
 
 // ---------------- Timer ----------------
 async function startTimer(catId) {
+  await flushDelete();
   const now = new Date();
   if (S.running) {
     if (S.running.category_id === catId) { toast("Läuft bereits"); return; }
@@ -158,7 +225,7 @@ async function startTimer(catId) {
     .insert({ start_at: now.toISOString(), category_id: catId, source: "timer" }).select().single();
   if (error) return fail(error);
   S.running = data;
-  toast(`▶ ${catName(catId)}`);
+  toast(`Gestartet: ${catName(catId)}`);
   render();
 }
 async function finishRunning(now = new Date()) {
@@ -171,7 +238,7 @@ async function finishRunning(now = new Date()) {
   } else {
     const { error } = await sb.from("entries").update({ end_at: now.toISOString() }).eq("id", r.id);
     if (error) return fail(error);
-    toast(`■ ${catName(r.category_id)}: ${C.fmtDur(mins)}`);
+    toast(`Gestoppt: ${catName(r.category_id)}: ${C.fmtDur(mins)}`);
   }
   S.running = null;
 }
@@ -196,7 +263,7 @@ function entryRow(e) {
   return `<li data-entry="${e.id}" class="${e.status === "ausfall" ? "cancelled" : ""}">
     <span class="dot" style="background:${catColor(e.category_id)}"></span>
     <span class="entry-time">${hm(s)}–${en ? hm(en) : "…"}</span>
-    <span class="entry-main"><div class="t">${esc(catName(e.category_id))}${badges}</div>${e.note ? `<div class="n">${esc(e.note)}</div>` : ""}</span>
+    <span class="entry-main"><div class="t"><span>${nameHtml(catName(e.category_id))}</span>${badges}</div>${e.note ? `<div class="n">${esc(e.note)}</div>` : ""}</span>
     <span class="entry-dur">${C.fmtDur(dur)}</span></li>`;
 }
 
@@ -219,7 +286,7 @@ async function renderToday() {
   const longRun = r && (Date.now() - new Date(r.start_at)) / 3600000 > 10;
   const timer = r ? `
     <div class="card timer-card">
-      <div class="timer-cat"><span class="dot" style="background:${catColor(r.category_id)}"></span>${esc(catName(r.category_id))}</div>
+      <div class="timer-cat"><span class="dot" style="background:${catColor(r.category_id)}"></span>${nameHtml(catName(r.category_id))}</div>
       <div class="timer-now" id="timer-elapsed">0:00:00</div>
       <div class="muted small">seit ${hm(new Date(r.start_at))} Uhr${new Date(r.start_at) < C.startOfDay(new Date()) ? " (" + fmtDate(new Date(r.start_at), { day: "numeric", month: "short" }) + ")" : ""}</div>
       ${longRun ? '<p class="msg">Läuft seit über 10 Stunden – vergessen? Antippen zum Korrigieren.</p>' : ""}
@@ -227,13 +294,13 @@ async function renderToday() {
       <div class="timer-actions">
         <label class="check"><input type="checkbox" id="run-ai" ${r.ai_assisted ? "checked" : ""}> mit KI</label>
         <button class="btn" id="run-edit">Bearbeiten</button>
-        <button class="btn primary" id="run-stop">■ Stopp</button>
+        <button class="btn primary" id="run-stop">${IC.stop}Stopp</button>
       </div>
     </div>` : `
     <div class="card timer-card"><div class="muted">Kein Timer läuft.</div><div class="small muted">Tätigkeit antippen = Start. Andere antippen = Wechsel.</div></div>`;
 
   const cats = S.cats.filter((c) => !c.archived).map((c) =>
-    `<button class="cat-btn ${r?.category_id === c.id ? "running" : ""}" data-start="${c.id}" style="background:${c.color}">${esc(c.name)}</button>`).join("");
+    `<button class="cat-btn ${r?.category_id === c.id ? "running" : ""}" data-start="${c.id}" style="background:${catColor(c.id)}">${nameHtml(c.name)}</button>`).join("");
 
   const saldo = dSum.total - dSoll;
   const wSaldo = wSum.total - wSoll;
@@ -241,9 +308,9 @@ async function renderToday() {
 
   return `
     <div class="week-nav">
-      <button class="btn small" data-day="-1">‹</button>
+      <button class="btn small" data-day="-1" aria-label="Vorheriger Tag">${IC.prev}</button>
       <button class="btn small" data-day="0">Heute</button>
-      <button class="btn small" data-day="1">›</button>
+      <button class="btn small" data-day="1" aria-label="Nächster Tag">${IC.next}</button>
       ${tag ? `<span class="badge">${esc(tag)}</span>` : ""}
     </div>
     ${isToday ? timer : ""}
@@ -298,7 +365,7 @@ async function renderWeek() {
     const d = C.addDays(ws, i), n = C.addDays(d, 1), k = C.dateKey(d);
     const dm = C.summarize(C.slice(entries, d, n)).total;
     const hol = C.holidayName(k), fer = C.isFerien(k, ferien);
-    heads += `<div class="wg-head ${k === C.dateKey(now) ? "today" : ""}" data-gotoday="${k}" style="cursor:pointer"><b>${WD[i]} ${d.getDate()}.</b><span class="h">${dm ? C.fmtDur(dm) : "–"}</span>${hol ? `<div class="small" title="${esc(hol)}">🎉</div>` : fer ? '<div class="small">Ferien</div>' : ""}</div>`;
+    heads += `<div class="wg-head ${k === C.dateKey(now) ? "today" : ""}" data-gotoday="${k}" style="cursor:pointer"><b>${WD[i]} ${d.getDate()}.</b><span class="h">${dm ? C.fmtDur(dm) : "–"}</span>${hol ? `<div class="small" title="${esc(hol)}">Feiertag</div>` : fer ? '<div class="small">Ferien</div>' : ""}</div>`;
     const items = entries.map((ent) => {
       const s = Math.max(new Date(ent.start_at).getTime(), d.getTime());
       const end = Math.min(ent.end_at ? new Date(ent.end_at).getTime() : now.getTime(), n.getTime());
@@ -312,7 +379,7 @@ async function renderWeek() {
       const w = 100 / it.lanes;
       blocks += `<div class="wg-block ${ent.status === "ausfall" ? "cancelled" : ""} ${!ent.end_at ? "running" : ""}" data-entry="${ent.id}"
         style="top:${top}px;height:${height}px;left:calc(${it.lane * w}% + 2px);width:calc(${w}% - 4px);right:auto;background:${catColor(ent.category_id)}"
-        title="${esc(catName(ent.category_id))} ${hm(new Date(it.s))}–${hm(new Date(it.end))}">${esc(ent.untis_subject || catName(ent.category_id))}${ent.ai_assisted ? " ✦" : ""}</div>`;
+        title="${esc(catName(ent.category_id))} ${hm(new Date(it.s))}–${hm(new Date(it.end))}">${nameHtml(ent.untis_subject || catName(ent.category_id))}${ent.ai_assisted ? " ✦" : ""}</div>`;
     }
     let lines = "";
     for (let h = h0; h <= h1; h++) lines += `<div class="wg-line" style="top:${(h - h0) * PX}px"></div>`;
@@ -324,7 +391,7 @@ async function renderWeek() {
 
   const cats = [...sum.byCat.entries()].sort((a, b) => b[1] - a[1]);
   const bar = cats.map(([id, m]) => `<div style="width:${(m / sum.total) * 100}%;background:${catColor(id === "none" ? null : id)}" title="${esc(catName(id))}"></div>`).join("");
-  const rows = cats.map(([id, m]) => `<tr><td><span class="dot" style="background:${catColor(id)}"></span> ${esc(catName(id))}</td><td class="num">${C.fmtDur(m)}</td><td class="num">${Math.round((m / sum.total) * 100)} %</td></tr>`).join("");
+  const rows = cats.map(([id, m]) => `<tr><td><span class="dot" style="background:${catColor(id)}"></span> ${nameHtml(catName(id))}</td><td class="num">${C.fmtDur(m)}</td><td class="num">${Math.round((m / sum.total) * 100)} %</td></tr>`).join("");
   const unt = S.cats.find((c) => c.is_teaching), vor = S.cats.find((c) => c.name === "Vor- und Nachbereitung");
   const uM = unt ? sum.byCat.get(unt.id) ?? 0 : 0, vM = vor ? sum.byCat.get(vor.id) ?? 0 : 0;
   const saldo = sum.total - soll;
@@ -332,9 +399,9 @@ async function renderWeek() {
 
   return `
     <div class="week-nav">
-      <button class="btn small" data-week="-1">‹</button>
+      <button class="btn small" data-week="-1" aria-label="Vorherige Woche">${IC.prev}</button>
       <button class="btn small" data-week="0">Diese Woche</button>
-      <button class="btn small" data-week="1">›</button>
+      <button class="btn small" data-week="1" aria-label="Nächste Woche">${IC.next}</button>
       <span class="spacer"></span>
       <button class="btn small" id="add-entry">+ Nachtrag</button>
     </div>
@@ -369,7 +436,7 @@ function deputatCard(entries, from, to) {
   const b = C.deputatBilanz(r.units, dep);
   const n3 = (v) => v.toLocaleString("de-DE", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
   return `<div class="card">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem"><h3 style="margin:0">Deputat (Untis-Logik)</h3><button class="btn small" data-open-docs>ⓘ Rechenregeln</button></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem"><h3 style="margin:0">Deputat (Untis-Logik)</h3><button class="btn small" data-open-docs>Rechenregeln</button></div>
       <div class="day-summary" style="margin-top:.6rem">
         <div><div class="muted small">Unterricht (${r.count} Einheiten, ${C.fmtDur(r.minutes)} h)</div><div class="big">${n3(b.units)}</div></div>
         <div><div class="muted small">+ Anrechnung</div><div class="big muted">${n3(b.anr)}</div></div>
@@ -406,10 +473,13 @@ async function renderTrends() {
   const tracked = weeks.filter((x) => x.ist > 0).length || 1;
 
   // Säulendiagramm Ist vs. Soll
-  const W = 700, Hc = 230, padL = 34, padB = 26, padT = 10;
+  // Gezeichnet wird in echter Pixelbreite, damit die Beschriftung auf jedem Gerät lesbar bleibt.
+  const Hc = 230, padL = 30, padB = 26, padT = 10;
   const maxM = Math.max(60 * 50, ...weeks.map((x) => Math.max(x.ist, x.soll))) * 1.05;
-  const bw = (W - padL) / weeks.length;
   const y = (m) => padT + (Hc - padT - padB) * (1 - m / maxM);
+  const drawBars = (W) => {
+  const bw = (W - padL) / weeks.length;
+  const every = Math.ceil(22 / bw);
   let svg = "";
   for (let h = 0; h <= maxM / 60; h += 10) svg += `<line x1="${padL}" x2="${W}" y1="${y(h * 60)}" y2="${y(h * 60)}" stroke="var(--line)"/><text x="${padL - 6}" y="${y(h * 60) + 4}" text-anchor="end">${h}</text>`;
   weeks.forEach((x, i) => {
@@ -417,25 +487,32 @@ async function renderTrends() {
     if (x.ferien) svg += `<rect x="${bx}" y="${padT}" width="${bw}" height="${Hc - padT - padB}" fill="rgb(245 158 11 / .1)"/>`;
     svg += `<rect x="${bx + bw * 0.18}" y="${y(x.ist)}" width="${bw * 0.64}" height="${y(0) - y(x.ist)}" rx="3" fill="${x.ist > x.soll ? "var(--accent)" : "var(--brand)"}" opacity="${x.isCur ? 0.55 : 1}"><title>KW ${C.isoWeek(x.w)}: ${C.fmtDur(x.ist)} (Soll ${C.fmtDur(x.soll)})</title></rect>`;
     svg += `<line x1="${bx + bw * 0.08}" x2="${bx + bw * 0.92}" y1="${y(x.soll)}" y2="${y(x.soll)}" stroke="var(--text)" stroke-width="2"/>`;
-    if (weeks.length <= 26 || i % 2 === 0) svg += `<text x="${bx + bw / 2}" y="${Hc - 8}" text-anchor="middle">${C.isoWeek(x.w)}</text>`;
+    if ((weeks.length - 1 - i) % every === 0) svg += `<text x="${bx + bw / 2}" y="${Hc - 8}" text-anchor="middle">${C.isoWeek(x.w)}</text>`;
   });
-  const barChart = `<svg class="chart" viewBox="0 0 ${W} ${Hc}">${svg}</svg>
+  return `<svg class="chart" width="${W}" height="${Hc}" role="img" aria-label="Wochenstunden im Vergleich zum Soll">${svg}</svg>`;
+  };
+  const barChart = `<div data-chart="bars" style="height:${Hc}px"></div>
     <div class="legend"><span><span class="dot" style="background:var(--brand)"></span>Ist ≤ Soll</span><span><span class="dot" style="background:var(--accent)"></span>Ist > Soll</span><span>━ Soll</span><span><span class="dot" style="background:rgb(245 158 11 / .3)"></span>Ferienwoche</span></div>`;
 
   // Heatmap Wochentag × Stunde (Ø Minuten je Woche)
   const grid = C.heatmap(allSegs);
   const maxCell = Math.max(1, ...grid.flat());
-  const cw = 26, ch = 22, hx = 26;
+  const ch = 24, hx = 26, Hh = 20 + 7 * ch;
+  const drawHeat = (W) => {
+  const cw = (W - hx) / 19, every = cw < 20 ? 3 : 1;
   let hsvg = "";
-  for (let h = 5; h < 24; h++) hsvg += `<text x="${hx + (h - 5) * cw + cw / 2}" y="12" text-anchor="middle">${h}</text>`;
+  for (let h = 6 - (every === 1); h < 24; h += every) hsvg += `<text x="${hx + (h - 5) * cw + cw / 2}" y="12" text-anchor="middle">${h}</text>`;
   grid.forEach((row, d) => {
-    hsvg += `<text x="0" y="${20 + d * ch + 15}">${WD[d]}</text>`;
+    hsvg += `<text x="0" y="${20 + d * ch + 16}">${WD[d]}</text>`;
     for (let h = 5; h < 24; h++) {
       const v = row[h], a = v / maxCell;
-      hsvg += `<rect class="heat-cell" x="${hx + (h - 5) * cw}" y="${20 + d * ch}" width="${cw}" height="${ch}" fill="${v ? `rgb(30 58 95 / ${0.12 + a * 0.88})` : "var(--line)"}" rx="3"><title>${WD[d]} ${h}–${h + 1} Uhr: Ø ${Math.round(v / tracked)} Min./Woche</title></rect>`;
+      hsvg += `<rect class="heat-cell" x="${hx + (h - 5) * cw}" y="${20 + d * ch}" width="${cw}" height="${ch}" fill="${v ? `color-mix(in srgb, var(--brand) ${Math.round(18 + a * 82)}%, var(--line))` : "var(--line)"}" rx="3"><title>${WD[d]} ${h}–${h + 1} Uhr: Ø ${Math.round(v / tracked)} Min./Woche</title></rect>`;
     }
   });
-  const heat = `<svg class="chart" viewBox="0 0 ${hx + 19 * cw} ${20 + 7 * ch}">${hsvg}</svg>`;
+  return `<svg class="chart" width="${W}" height="${Hh}" role="img" aria-label="Arbeitszeit nach Wochentag und Uhrzeit">${hsvg}</svg>`;
+  };
+  const heat = `<div data-chart="heat" style="height:${Hh}px"></div>`;
+  S.charts = { bars: drawBars, heat: drawHeat };
 
   // Abend / Wochenende / Ferien
   let evening = 0, weekend = 0, inFerien = 0;
@@ -451,7 +528,7 @@ async function renderTrends() {
   }
   const share = (m) => (total.total ? Math.round((m / total.total) * 100) : 0) + " %";
   const cats = [...total.byCat.entries()].sort((a, b) => b[1] - a[1]);
-  const catRows = cats.map(([id, m]) => `<tr><td><span class="dot" style="background:${catColor(id)}"></span> ${esc(catName(id))}</td><td class="num">${C.fmtHours(m)} h</td><td class="num">${C.fmtDur(m / tracked)}</td><td class="num">${share(m)}</td></tr>`).join("");
+  const catRows = cats.map(([id, m]) => `<tr><td><span class="dot" style="background:${catColor(id)}"></span> ${nameHtml(catName(id))}</td><td class="num">${C.fmtHours(m)} h</td><td class="num">${C.fmtDur(m / tracked)}</td><td class="num">${share(m)}</td></tr>`).join("");
   const opt = (v, l) => `<option value="${v}" ${String(S.trendWeeks) === String(v) ? "selected" : ""}>${l}</option>`;
   const saldo = total.total - sollTotal;
 
@@ -498,7 +575,7 @@ async function renderSettings() {
 
   return `
     <div class="card">
-      <button class="btn primary" data-open-docs style="width:100%">ⓘ Rechenregeln &amp; Dokumentation</button>
+      <button class="btn primary" data-open-docs style="width:100%">Rechenregeln &amp; Dokumentation</button>
     </div>
 
     <div class="card">
@@ -571,6 +648,7 @@ async function saveSettings(patch, paramsPatch) {
 
 async function syncUntis(manual = false) {
   if (!S.settings?.untis_ical_url) { if (manual) toast("Erst den iCal-Link speichern."); return; }
+  await flushDelete();
   if (manual) toast("WebUntis wird abgeglichen …");
   const { data, error } = await sb.functions.invoke("untis-sync", { method: "POST" });
   if (error || data?.error) {
@@ -589,6 +667,7 @@ function autoSyncUntis() {
 }
 
 async function exportCsv() {
+  await flushDelete();
   const { data, error } = await sb.from("entries").select("*").order("start_at");
   if (error) return fail(error);
   const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -629,14 +708,10 @@ async function openEntry(entry, presetDay) {
   dlg.showModal();
 }
 $("#f-cancel").addEventListener("click", () => $("#entry-dialog").close());
-$("#f-delete").addEventListener("click", async () => {
-  if (!editing || !confirm("Eintrag wirklich löschen?")) return;
-  const { error } = await sb.from("entries").delete().eq("id", editing.id);
-  if (error) return fail(error);
-  if (S.running?.id === editing.id) S.running = null;
+$("#f-delete").addEventListener("click", () => {
+  if (!editing) return;
   $("#entry-dialog").close();
-  toast("Gelöscht");
-  render();
+  deleteWithUndo(editing);
 });
 $("#entry-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
@@ -656,6 +731,7 @@ $("#entry-form").addEventListener("submit", async (ev) => {
     start_at: start.toISOString(), end_at: end ? end.toISOString() : null,
     category_id: $("#f-cat").value, note: $("#f-note").value.trim() || null, ai_assisted: $("#f-ai").checked,
   };
+  await flushDelete();
   let res;
   if (editing) {
     if (editing.source === "untis") { row.user_modified = true; row.status = $("#f-ausfall").checked ? "ausfall" : "ok"; }
@@ -671,8 +747,15 @@ $("#entry-form").addEventListener("submit", async (ev) => {
 });
 
 // ---------------- Event-Bindung je Ansicht ----------------
+const chartObserver = new ResizeObserver((items) => items.forEach(({ target }) => drawChart(target)));
+function drawChart(el) {
+  const w = Math.floor(el.clientWidth);
+  if (w && el.dataset.w !== String(w)) { el.dataset.w = w; el.innerHTML = S.charts[el.dataset.chart](w); }
+}
 function bindView() {
   const v = $("#view");
+  chartObserver.disconnect();
+  v.querySelectorAll("[data-chart]").forEach((el) => { drawChart(el); chartObserver.observe(el); });
   v.querySelectorAll("[data-start]").forEach((b) => b.addEventListener("click", () => startTimer(b.dataset.start)));
   v.querySelectorAll("[data-day]").forEach((b) => b.addEventListener("click", () => {
     const n = +b.dataset.day;
@@ -761,7 +844,7 @@ function bindView() {
       toast("Gespeichert"); render();
     } catch (e) { fail(e); }
   });
-  $("#s-logout", v)?.addEventListener("click", async () => { await sb.auth.signOut(); location.reload(); });
+  $("#s-logout", v)?.addEventListener("click", async () => { await flushDelete(); await sb.auth.signOut(); location.reload(); });
 }
 
 // Start

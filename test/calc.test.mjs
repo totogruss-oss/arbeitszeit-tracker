@@ -73,3 +73,13 @@ console.log("Alle Rechentests bestanden ✔");
   assert.equal(Math.round(b.saldo * 100) / 100, -2.34);
 }
 console.log("Deputat-Tests bestanden ✔");
+
+// Weiße Schrift bleibt auf jeder Tätigkeitsfarbe lesbar (mind. 4,5:1)
+{
+  for (const hex of ["#2563eb", "#0284c7", "#0891b2", "#d97706", "#059669", "#65a30d", "#ea580c", "#ffff00", "#ffffff"]) {
+    assert.ok(C.contrastToWhite(C.readableOnWhiteText(hex)) >= 4.5, hex);
+  }
+  assert.equal(C.readableOnWhiteText("#475569"), "#475569"); // schon dunkel genug: unverändert
+  assert.equal(C.readableOnWhiteText(undefined), "#64748b");
+}
+console.log("Farb-Tests bestanden ✔");
