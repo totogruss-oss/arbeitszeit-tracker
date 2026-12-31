@@ -74,12 +74,26 @@ console.log("Alle Rechentests bestanden ✔");
 }
 console.log("Deputat-Tests bestanden ✔");
 
-// Weiße Schrift bleibt auf jeder Tätigkeitsfarbe lesbar (mind. 4,5:1)
+// Tätigkeitsgruppen
 {
-  for (const hex of ["#2563eb", "#0284c7", "#0891b2", "#d97706", "#059669", "#65a30d", "#ea580c", "#ffff00", "#ffffff"]) {
-    assert.ok(C.contrastToWhite(C.readableOnWhiteText(hex)) >= 4.5, hex);
-  }
-  assert.equal(C.readableOnWhiteText("#475569"), "#475569"); // schon dunkel genug: unverändert
-  assert.equal(C.readableOnWhiteText(undefined), "#64748b");
+  assert.equal(C.groupOf({ id: "1", name: "Mathe", is_teaching: true }), "b");
+  assert.equal(C.groupOf({ id: "1", name: "Vor- und Nachbereitung" }), "y");
+  assert.equal(C.groupOf({ id: "1", name: "Konferenzen und Dienstbesprechungen" }), "p");
+  assert.equal(C.groupOf({ id: "1", name: "Jahrgangsleitung" }), "w");
+  assert.equal(C.groupOf({ id: "1", name: "Jahrgangsleitung" }, { 1: "p" }), "p"); // eigene Auswahl gewinnt
+  assert.equal(C.groupOf({ id: "1", name: "Jahrgangsleitung" }, { 1: "x" }), "w"); // ungültige Auswahl
+  assert.equal(C.groupOf(undefined), "w");
 }
-console.log("Farb-Tests bestanden ✔");
+// Vorschläge
+{
+  const cats = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
+  const e = (day, h, category_id, x = {}) => ({ start_at: new Date(2026, 11, day, h).toISOString(), end_at: new Date(2026, 11, day, h + 1).toISOString(), category_id, source: "timer", status: "ok", ...x });
+  const now = new Date(2026, 11, 10, 16); // Donnerstag, 16 Uhr
+  assert.deepEqual(C.suggest([], cats, now), { ids: ["a", "b", "c", "d"], basis: "start" });
+  // Do 16 Uhr (3 Punkte) schlägt zweimal Di/Mi 16 Uhr; morgens Erfasstes kommt danach
+  const h = [e(3, 16, "e"), e(1, 16, "d"), e(2, 16, "d"), e(1, 8, "c"), e(2, 8, "c"), e(3, 8, "c"), e(3, 16, "b", { source: "untis" })];
+  assert.deepEqual(C.suggest(h, cats, now), { ids: ["e", "d", "c", "a"], basis: "zeit" });
+  assert.equal(C.suggest([e(1, 8, "c")], cats, now).basis, "haeufig");
+  assert.equal(C.suggest([e(1, 16, "weg")], cats, now).basis, "start"); // ausgeblendete Tätigkeit zählt nicht
+}
+console.log("Gruppen- und Vorschlags-Tests bestanden ✔");

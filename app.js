@@ -30,18 +30,20 @@ const DEFAULT_FERIEN = `# Niedersachsen, Schuljahr 2026/27 (bitte prüfen)
 
 const S = {
   user: null, cats: [], settings: null, running: null,
-  view: "today", day: C.startOfDay(new Date()), weekStart: C.startOfWeek(new Date()), trendWeeks: 12,
+  history: [], allOpen: false, sel: null, view: "today", day: C.startOfDay(new Date()), weekStart: C.startOfWeek(new Date()), trendWeeks: 12,
 };
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const catById = (id) => S.cats.find((c) => c.id === id);
-const catColor = (id) => C.readableOnWhiteText(catById(id)?.color);
+const catGroup = (id) => C.groupOf(catById(id), S.settings?.params?.gruppen);
+const catColor = (id) => `var(--g-${catGroup(id)})`;
+const GROUP_HEX = { b: "#a9d0f5", y: "#ffdf86", p: "#f8b1a5", w: "#d3e6d2" }; // nur für die Pflichtspalte „color“ neuer Tätigkeiten
 // Trennstellen für lange Wörter, damit Namen in schmale Flächen passen (nur Anzeige)
 const nameHtml = (name) => esc(name)
   .replace(/(Vertretungs)(?=bereitschaft)|(Dienst)(?=besprechung)|(Nach)(?=bereitung)|(Jahrgangs)(?=leitung)/g, "$&&shy;")
   .replace(/\//g, "/<wbr>");
 const icon = (path) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
-const IC = { prev: icon('<path d="M14.5 6l-6 6 6 6"/>'), next: icon('<path d="M9.5 6l6 6-6 6"/>'), stop: icon('<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>') };
+const IC = { prev: icon('<path d="M14.5 6l-6 6 6 6"/>'), next: icon('<path d="M9.5 6l6 6-6 6"/>'), down: icon('<path d="M6 9.5l6 6 6-6"/>'), plus: icon('<path d="M12 5.5v13M5.5 12h13"/>'), stop: icon('<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>') };
 const catName = (id) => catById(id)?.name ?? "Ohne Kategorie";
 const hm = (d) => `${C.pad(d.getHours())}:${C.pad(d.getMinutes())}`;
 const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
@@ -109,6 +111,7 @@ async function bootstrap() {
   }
   await loadSettings();
   await loadRunning();
+  await loadHistory();
   render();
   autoSyncUntis();
 }
@@ -141,6 +144,11 @@ async function loadRunning() {
   const { data, error } = await sb.from("entries").select("*").is("end_at", null).maybeSingle();
   if (error) throw error;
   S.running = hiddenIds.has(data?.id) ? null : data;
+}
+// Einträge der letzten acht Wochen als Grundlage für die Vorschläge
+async function loadHistory() {
+  const now = new Date();
+  S.history = await fetchEntries(C.addDays(C.startOfDay(now), -56), now);
 }
 async function fetchEntries(from, to) {
   const { data, error } = await sb.from("entries").select("*")
@@ -193,6 +201,7 @@ document.querySelectorAll(".tabbar button").forEach((b) => b.addEventListener("c
   S.view = b.dataset.view;
   document.querySelectorAll(".tabbar button").forEach((x) => { x.classList.toggle("active", x === b); if (x === b) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current"); });
   render();
+  window.scrollTo(0, 0);
 }));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") flushDelete();
@@ -206,6 +215,7 @@ async function render() {
   try {
     const html = await views[S.view]();
     if (seq !== renderSeq) return;
+    document.body.dataset.view = S.view;
     $("#view").innerHTML = html;
     bindView();
     tickTimer();
@@ -225,8 +235,10 @@ async function startTimer(catId) {
     .insert({ start_at: now.toISOString(), category_id: catId, source: "timer" }).select().single();
   if (error) return fail(error);
   S.running = data;
+  S.sel = null;
   toast(`Gestartet: ${catName(catId)}`);
-  render();
+  await render();
+  window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 async function finishRunning(now = new Date()) {
   const r = S.running;
@@ -241,92 +253,140 @@ async function finishRunning(now = new Date()) {
     toast(`Gestoppt: ${catName(r.category_id)}: ${C.fmtDur(mins)}`);
   }
   S.running = null;
+  loadHistory().catch(() => {}); // Vorschläge aktuell halten
 }
+let lastMinute = null;
 function tickTimer() {
   const el = $("#timer-elapsed");
-  if (!el || !S.running) return;
-  const sec = Math.max(0, Math.floor((Date.now() - new Date(S.running.start_at)) / 1000));
-  el.textContent = `${Math.floor(sec / 3600)}:${C.pad(Math.floor(sec / 60) % 60)}:${C.pad(sec % 60)}`;
+  if (el && S.running) {
+    const sec = Math.max(0, Math.floor((Date.now() - new Date(S.running.start_at)) / 1000));
+    el.textContent = `${Math.floor(sec / 3600)}:${C.pad(Math.floor(sec / 60) % 60)}:${C.pad(sec % 60)}`;
+  }
+  // Tagesstand und Band wachsen im Minutentakt mit, ohne die Seite neu aufzubauen (eine begonnene Notiz bleibt stehen)
+  const minute = Math.floor(Date.now() / 60000);
+  if (minute !== lastMinute) { lastMinute = minute; updateBoard(); }
 }
 setInterval(tickTimer, 1000);
 
 // ---------------- Heute ----------------
+const swatch = (id) => `<span class="dot" style="background:${catColor(id)}"></span>`;
+const timeRange = (e, now = new Date()) => {
+  const s = new Date(e.start_at);
+  if (!e.end_at) return `seit ${hm(s)}, läuft`;
+  return `${hm(s)}–${hm(new Date(e.end_at))}${s > now && e.status !== "ausfall" ? ", geplant" : ""}`;
+};
+const entryMinutes = (e) => ((e.end_at ? new Date(e.end_at) : new Date()) - new Date(e.start_at)) / C.MIN;
+
 function entryRow(e) {
-  const s = new Date(e.start_at), en = e.end_at ? new Date(e.end_at) : null;
-  const dur = ((en ?? new Date()) - s) / C.MIN;
-  const badges = [
-    e.source === "untis" ? '<span class="badge">WebUntis</span>' : "",
-    e.ai_assisted ? '<span class="badge ai">KI</span>' : "",
-    e.status === "ausfall" ? '<span class="badge off">Ausfall</span>' : "",
-    !en ? '<span class="badge ai">läuft</span>' : "",
-  ].join("");
-  return `<li data-entry="${e.id}" class="${e.status === "ausfall" ? "cancelled" : ""}">
-    <span class="dot" style="background:${catColor(e.category_id)}"></span>
-    <span class="entry-time">${hm(s)}–${en ? hm(en) : "…"}</span>
-    <span class="entry-main"><div class="t"><span>${nameHtml(catName(e.category_id))}</span>${badges}</div>${e.note ? `<div class="n">${esc(e.note)}</div>` : ""}</span>
-    <span class="entry-dur">${C.fmtDur(dur)}</span></li>`;
+  const off = e.status === "ausfall";
+  const meta = [timeRange(e), e.source === "untis" && "WebUntis", e.ai_assisted && "mit KI", off && "Ausfall, zählt nicht"].filter(Boolean).join(", ");
+  return `<li class="${off ? "cancelled" : ""}"><button data-entry="${e.id}">
+    ${swatch(e.category_id)}
+    <span class="entry-main"><b>${nameHtml(catName(e.category_id))}</b><small>${meta}</small>${e.note ? `<small>${esc(e.note)}</small>` : ""}</span>
+    <span class="entry-dur">${C.fmtDur(entryMinutes(e))}</span></button></li>`;
+}
+
+// Tagesstand in einem Satz, Wochenstand und Tagesband. Gezählt wird nur, was bis jetzt geleistet ist; spätere Stunden sind „geplant“.
+function boardData() {
+  const { day, entries } = S.board, now = new Date(), next = C.addDays(day, 1);
+  const isToday = C.dateKey(day) === C.dateKey(now), future = day > now;
+  const total = (from, to) => C.summarize(C.slice(entries, from, to)).total;
+  const until = (d) => (d < now ? d : now);
+  const done = future ? 0 : Math.round(total(day, until(next))), soll = Math.round(C.dailyTargetMinutes(day, S.settings));
+  const k = C.dateKey(day), weekend = day.getDay() % 6 === 0;
+  const free = C.holidayName(k) ?? (C.isFerien(k, C.parseFerien(S.settings.params?.ferien)) ? "Ferien" : weekend ? "Wochenende" : "");
+  const t = (m) => C.fmtDur(m);
+  const state = future ? (total(day, next) ? `${t(total(day, next))} geplant.` : soll ? `${t(soll)} Soll, noch nichts geplant.` : `${free || "Frei"}: kein Soll.`)
+    : !soll ? (done ? `${free || "Frei"}: ${t(done)} gearbeitet.` : `${free || "Frei"}: kein Soll.`)
+    : !done ? (isToday ? `Heute stehen ${t(soll)} an.` : `Nichts erfasst, Soll ${t(soll)}.`)
+    : done > soll ? `${t(done)} geschafft, ${t(done - soll)} über Soll.`
+    : done === soll ? `${t(done)} geschafft. Soll erreicht.`
+    : isToday ? `${t(done)} geschafft, noch ${t(soll - done)}.` : `${t(done)} von ${t(soll)} geschafft.`;
+  const ws = C.startOfWeek(day), wSoll = C.rangeTargetMinutes(ws, next, S.settings), wDone = total(ws, until(next));
+  const label = `Woche bis ${isToday ? "heute" : fmtDate(day, { weekday: "long" })}`;
+  const week = future && ws > now ? "" : wSoll ? `${label}: ${t(wDone)} von ${t(wSoll)} Stunden` : `${label}: ${t(wDone)} Stunden, kein Soll`;
+  return { state, week, free, isToday, now, next };
+}
+const dayEntriesOf = ({ day, entries }) => entries.filter((e) => new Date(e.start_at) < C.addDays(day, 1) && (!e.end_at || new Date(e.end_at) > day));
+
+function bandHtml({ isToday, now, next }) {
+  const { day } = S.board, H = 3600000;
+  const items = dayEntriesOf(S.board).filter((e) => e.status !== "ausfall").map((e) => ({
+    e, a: Math.max(new Date(e.start_at) - day, 0) / H, z: Math.min((e.end_at ? new Date(e.end_at) : now) - day, next - day) / H,
+  })).filter((x) => x.z > x.a).sort((x, y) => (x.e.source === "untis") - (y.e.source === "untis") || x.a - y.a);
+  const nowH = (now - day) / H;
+  const h0 = Math.floor(Math.min(7, ...items.map((x) => x.a), isToday ? nowH : 7)), h1 = Math.ceil(Math.max(21, ...items.map((x) => x.z), isToday ? nowH : 21));
+  const pos = (h) => ((h - h0) / (h1 - h0)) * 100;
+  const step = h1 - h0 > 16 ? 4 : 2;
+  const blocks = items.map(({ e, a, z }) => `<i data-block="${e.id}" class="${S.sel && S.sel !== e.id ? "off" : ""} ${new Date(e.start_at) > now ? "plan" : ""}" style="left:${pos(a)}%;width:max(3px,calc(${pos(z) - pos(a)}% - 1.5px));--c:${catColor(e.category_id)}"></i>`).join("");
+  let hours = "";
+  for (let h = Math.ceil((h0 + 0.5) / step) * step; h < h1; h += step) hours += `<span style="left:${pos(h)}%">${h}</span>`;
+  const sel = items.find((x) => x.e.id === S.sel)?.e;
+  const label = items.length ? "Tagesband: " + [...items].sort((x, y) => x.a - y.a).map(({ e }) => `${catName(e.category_id)} ${timeRange(e)}`).join("; ") : "Tagesband, noch leer";
+  return `<div class="band" role="img" aria-label="${esc(label)}">${blocks}${isToday ? `<i class="now" style="left:${pos(nowH)}%"></i>` : ""}</div>
+    <div class="hours" aria-hidden="true">${hours}</div>
+    <p class="pick">${sel ? `<b>${esc(catName(sel.category_id))}</b> ${timeRange(sel)}, ${C.fmtDur(entryMinutes(sel))}` : items.length ? "Block im Band antippen für Details." : isToday ? "Das Band füllt sich über den Tag." : "Keine Einträge an diesem Tag."}</p>`;
+}
+function updateBoard() {
+  if (S.view !== "today" || !S.board || !$("#board-state")) return;
+  const b = boardData();
+  $("#board-state").textContent = b.state;
+  $("#board-week").textContent = b.week;
+  $("#board-band").innerHTML = bandHtml(b);
+}
+
+function starterHtml() {
+  const active = S.cats.filter((c) => !c.archived), r = S.running;
+  const tile = (c) => `<button class="tile" data-start="${c.id}" style="--c:${catColor(c.id)}" aria-pressed="${r?.category_id === c.id}">${nameHtml(c.name)}</button>`;
+  const { ids, basis } = C.suggest(S.history, active.filter((c) => c.id !== r?.category_id), new Date());
+  const why = { zeit: "Vorschläge nach Wochentag und Uhrzeit.", haeufig: "Das hast du zuletzt am häufigsten erfasst.", start: "Antippen startet die Zeit." }[basis];
+  const groups = Object.entries(C.GROUPS).map(([g, name]) => {
+    const list = active.filter((c) => catGroup(c.id) === g);
+    return list.length ? `<div class="group"><p>${name}</p><div class="tiles">${list.map(tile).join("")}</div></div>` : "";
+  }).join("");
+  return `<section><h2>${r ? "Wechseln zu" : dayEntriesOf(S.board).length ? "Womit machst du weiter?" : "Womit fängst du an?"}</h2>
+    <p class="hint">${why}</p>
+    <div class="tiles">${ids.map((id) => tile(catById(id))).join("")}</div>
+    ${active.length > 4 ? `<button class="more" id="more" aria-expanded="${S.allOpen}" aria-controls="all-cats">Alle Tätigkeiten${IC.down}</button>
+    <div id="all-cats" ${S.allOpen ? "" : "hidden"}>${groups}</div>` : ""}</section>`;
 }
 
 async function renderToday() {
-  const day = S.day, next = C.addDays(day, 1);
-  const isToday = C.dateKey(day) === C.dateKey(new Date());
-  setTitle(isToday ? "Heute" : fmtDate(day, { weekday: "short", day: "numeric", month: "short" }), isToday ? fmtDate(day) : "");
-  const wk = C.startOfWeek(day);
+  const day = S.day, wk = C.startOfWeek(day);
   const entries = await fetchEntries(wk, C.addDays(wk, 7));
-  const dayEntries = entries.filter((e) => new Date(e.start_at) < next && (!e.end_at || new Date(e.end_at) > day));
-  const dSum = C.summarize(C.slice(dayEntries, day, next));
-  const dSoll = C.dailyTargetMinutes(day, S.settings);
-  const wEnd = C.addDays(day, 1);
-  const wSum = C.summarize(C.slice(entries, wk, wEnd));
-  const wSoll = C.rangeTargetMinutes(wk, wEnd, S.settings);
-  const k = C.dateKey(day);
-  const tag = C.holidayName(k) ?? (C.isFerien(k, C.parseFerien(S.settings.params?.ferien)) ? "Ferien" : "");
+  S.board = { day, entries };
+  const b = boardData(), r = S.running;
+  setTitle("Heute");
+  const started = r && new Date(r.start_at);
+  const longRun = r && (Date.now() - started) / 3600000 > 10;
+  const timer = r && b.isToday ? `
+    <div class="run">
+      <div class="run-cat">${nameHtml(catName(r.category_id))}, seit ${hm(started)} Uhr${started < C.startOfDay(new Date()) ? ` (${fmtDate(started, { day: "numeric", month: "short" })})` : ""}</div>
+      <div class="run-main"><strong id="timer-elapsed">0:00:00</strong><button class="stop" id="run-stop">${IC.stop}Stopp</button></div>
+      ${longRun ? '<button class="long-run" id="run-edit">Läuft seit über 10 Stunden. Vergessen? Zeit korrigieren</button>' : ""}
+      <div class="run-extra"><input type="text" id="run-note" aria-label="Notiz, keine Schülernamen" placeholder="Notiz (keine Schülernamen)" value="${esc(r.note ?? "")}" maxlength="200">
+        <button class="ki" id="run-ai" aria-pressed="${!!r.ai_assisted}">mit KI</button></div>
+    </div>` : "";
+  const list = dayEntriesOf(S.board).sort((x, y) => new Date(y.start_at) - new Date(x.start_at));
+  const tag = b.free && b.free !== "Wochenende" ? ` · ${esc(b.free)}` : "";
 
-  const r = S.running;
-  const longRun = r && (Date.now() - new Date(r.start_at)) / 3600000 > 10;
-  const timer = r ? `
-    <div class="card timer-card">
-      <div class="timer-cat"><span class="dot" style="background:${catColor(r.category_id)}"></span>${nameHtml(catName(r.category_id))}</div>
-      <div class="timer-now" id="timer-elapsed">0:00:00</div>
-      <div class="muted small">seit ${hm(new Date(r.start_at))} Uhr${new Date(r.start_at) < C.startOfDay(new Date()) ? " (" + fmtDate(new Date(r.start_at), { day: "numeric", month: "short" }) + ")" : ""}</div>
-      ${longRun ? '<p class="msg">Läuft seit über 10 Stunden – vergessen? Antippen zum Korrigieren.</p>' : ""}
-      <input type="text" id="run-note" placeholder="Notiz (optional, keine Schülernamen)" value="${esc(r.note ?? "")}" maxlength="200" style="margin-top:.7rem">
-      <div class="timer-actions">
-        <label class="check"><input type="checkbox" id="run-ai" ${r.ai_assisted ? "checked" : ""}> mit KI</label>
-        <button class="btn" id="run-edit">Bearbeiten</button>
-        <button class="btn primary" id="run-stop">${IC.stop}Stopp</button>
+  return `<div class="today-view">
+    <section class="board" aria-label="Tagesstand">
+      <div class="board-in">
+        <div class="day-nav"><button data-day="-1" aria-label="Vorheriger Tag">${IC.prev}</button>
+          <b>${fmtDate(day)}${tag}</b>
+          <button data-day="1" aria-label="Nächster Tag">${IC.next}</button></div>
+        <h1 id="board-state">${esc(b.state)}</h1>
+        <p class="board-week" id="board-week">${esc(b.week)}</p>
+        <div id="board-band">${bandHtml(b)}</div>
+        ${b.isToday ? timer : `<button class="to-today" data-day="0">Zurück zu heute</button>`}
       </div>
-    </div>` : `
-    <div class="card timer-card"><div class="muted">Kein Timer läuft.</div><div class="small muted">Tätigkeit antippen = Start. Andere antippen = Wechsel.</div></div>`;
-
-  const cats = S.cats.filter((c) => !c.archived).map((c) =>
-    `<button class="cat-btn ${r?.category_id === c.id ? "running" : ""}" data-start="${c.id}" style="background:${catColor(c.id)}">${nameHtml(c.name)}</button>`).join("");
-
-  const saldo = dSum.total - dSoll;
-  const wSaldo = wSum.total - wSoll;
-  const list = dayEntries.length ? `<ul class="entry-list">${dayEntries.map(entryRow).join("")}</ul>` : '<p class="muted">Noch keine Einträge.</p>';
-
-  return `
-    <div class="week-nav">
-      <button class="btn small" data-day="-1" aria-label="Vorheriger Tag">${IC.prev}</button>
-      <button class="btn small" data-day="0">Heute</button>
-      <button class="btn small" data-day="1" aria-label="Nächster Tag">${IC.next}</button>
-      ${tag ? `<span class="badge">${esc(tag)}</span>` : ""}
-    </div>
-    ${isToday ? timer : ""}
-    ${isToday ? `<div class="card"><h3>Tätigkeit starten</h3><div class="cat-grid">${cats}</div></div>` : ""}
-    <div class="card">
-      <div class="day-summary">
-        <div><div class="muted small">Tag Ist</div><div class="big">${C.fmtDur(dSum.total)}</div></div>
-        <div><div class="muted small">Soll</div><div class="big muted">${C.fmtDur(dSoll)}</div></div>
-        <div><div class="muted small">Saldo</div><div class="big ${saldo >= 0 ? "saldo-pos" : "saldo-neg"}">${C.fmtDur(saldo, true)}</div></div>
-        <div><div class="muted small">Woche bis hier</div><div class="big">${C.fmtDur(wSum.total)}</div><div class="small ${wSaldo >= 0 ? "saldo-pos" : "saldo-neg"}">${C.fmtDur(wSaldo, true)} zum Soll</div></div>
-      </div>
-    </div>
-    <div class="card">
-      <div style="display:flex;align-items:center;justify-content:space-between"><h3 style="margin:0">Einträge</h3><button class="btn small" id="add-entry">+ Nachtrag</button></div>
-      ${list}
-    </div>`;
+    </section>
+    <div class="rest">
+      ${b.isToday ? starterHtml() : ""}
+      <section><div class="head"><h2>Einträge</h2><button class="add" id="add-entry">${IC.plus}Nachtrag</button></div>
+      ${list.length ? `<ul class="entry-list">${list.map(entryRow).join("")}</ul>` : `<p class="empty">Noch nichts erfasst. ${b.isToday ? "Tippe oben auf eine Tätigkeit oder trage Zeiten nach." : "Mit „Nachtrag“ ergänzt du Zeiten für diesen Tag."}</p>`}</section>
+    </div></div>`;
 }
 
 // ---------------- Woche ----------------
@@ -378,7 +438,7 @@ async function renderWeek() {
       const top = ((it.s - d) / 3600000 - h0) * PX, height = Math.max(((it.end - it.s) / 3600000) * PX, 14);
       const w = 100 / it.lanes;
       blocks += `<div class="wg-block ${ent.status === "ausfall" ? "cancelled" : ""} ${!ent.end_at ? "running" : ""}" data-entry="${ent.id}"
-        style="top:${top}px;height:${height}px;left:calc(${it.lane * w}% + 2px);width:calc(${w}% - 4px);right:auto;background:${catColor(ent.category_id)}"
+        style="top:${top}px;height:${height}px;left:calc(${it.lane * w}% + 2px);width:calc(${w}% - 4px);right:auto;--c:${catColor(ent.category_id)}"
         title="${esc(catName(ent.category_id))} ${hm(new Date(it.s))}–${hm(new Date(it.end))}">${nameHtml(ent.untis_subject || catName(ent.category_id))}${ent.ai_assisted ? " ✦" : ""}</div>`;
     }
     let lines = "";
@@ -390,8 +450,9 @@ async function renderWeek() {
   for (let h = h0; h <= h1; h++) hours += `<div class="wg-hour" style="top:${(h - h0) * PX}px">${h}</div>`;
 
   const cats = [...sum.byCat.entries()].sort((a, b) => b[1] - a[1]);
-  const bar = cats.map(([id, m]) => `<div style="width:${(m / sum.total) * 100}%;background:${catColor(id === "none" ? null : id)}" title="${esc(catName(id))}"></div>`).join("");
-  const rows = cats.map(([id, m]) => `<tr><td><span class="dot" style="background:${catColor(id)}"></span> ${nameHtml(catName(id))}</td><td class="num">${C.fmtDur(m)}</td><td class="num">${Math.round((m / sum.total) * 100)} %</td></tr>`).join("");
+  const order = Object.keys(C.GROUPS);
+  const bar = [...cats].sort((a, b) => order.indexOf(catGroup(a[0])) - order.indexOf(catGroup(b[0]))).map(([id, m]) => `<div style="width:${(m / sum.total) * 100}%;background:${catColor(id)}" title="${esc(catName(id))}"></div>`).join("");
+  const rows = cats.map(([id, m]) => `<tr><td><span class="cat-cell">${swatch(id)}<span>${nameHtml(catName(id))}</span></span></td><td class="num">${C.fmtDur(m)}</td><td class="num">${Math.round((m / sum.total) * 100)} %</td></tr>`).join("");
   const unt = S.cats.find((c) => c.is_teaching), vor = S.cats.find((c) => c.name === "Vor- und Nachbereitung");
   const uM = unt ? sum.byCat.get(unt.id) ?? 0 : 0, vM = vor ? sum.byCat.get(vor.id) ?? 0 : 0;
   const saldo = sum.total - soll;
@@ -528,7 +589,7 @@ async function renderTrends() {
   }
   const share = (m) => (total.total ? Math.round((m / total.total) * 100) : 0) + " %";
   const cats = [...total.byCat.entries()].sort((a, b) => b[1] - a[1]);
-  const catRows = cats.map(([id, m]) => `<tr><td><span class="dot" style="background:${catColor(id)}"></span> ${nameHtml(catName(id))}</td><td class="num">${C.fmtHours(m)} h</td><td class="num">${C.fmtDur(m / tracked)}</td><td class="num">${share(m)}</td></tr>`).join("");
+  const catRows = cats.map(([id, m]) => `<tr><td><span class="cat-cell">${swatch(id)}<span>${nameHtml(catName(id))}</span></span></td><td class="num">${C.fmtHours(m)} h</td><td class="num">${C.fmtDur(m / tracked)}</td><td class="num">${share(m)}</td></tr>`).join("");
   const opt = (v, l) => `<option value="${v}" ${String(S.trendWeeks) === String(v) ? "selected" : ""}>${l}</option>`;
   const saldo = total.total - sollTotal;
 
@@ -559,6 +620,7 @@ async function renderTrends() {
 }
 
 // ---------------- Einstellungen ----------------
+const groupSelect = (value, attrs) => `<select ${attrs}>${Object.entries(C.GROUPS).map(([g, n]) => `<option value="${g}" ${g === value ? "selected" : ""}>${n}</option>`).join("")}</select>`;
 async function renderSettings() {
   setTitle("Einstellungen", S.user?.email ?? "");
   const st = S.settings, p = st.params ?? {}, dep = p.deputat ?? C.DEFAULT_DEPUTAT;
@@ -568,8 +630,8 @@ async function renderSettings() {
   const mapText = Object.entries(p.untis_map ?? {}).map(([k, v]) => `${k} = ${v}`).join("\n");
   const catRows = S.cats.map((c) => `
     <div class="cat-row ${c.archived ? "archived" : ""}" data-cat="${c.id}">
-      <input type="color" value="${c.color}" data-field="color">
-      <input type="text" value="${esc(c.name)}" data-field="name">
+      <input type="text" value="${esc(c.name)}" data-field="name" aria-label="Name der Tätigkeit">
+      ${swatch(c.id)}${groupSelect(catGroup(c.id), `data-group="${c.id}" aria-label="Gruppe von ${esc(c.name)}"`)}
       <button class="btn small" data-archive="${c.id}">${c.archived ? "Aktivieren" : "Ausblenden"}</button>
     </div>`).join("");
 
@@ -585,8 +647,8 @@ async function renderSettings() {
         <label>Minuten je Unterrichtsstunde<input type="number" step="1" id="d-einheit" value="${dep.einheit_min ?? 45}"></label>
       </div>
       <label style="margin-top:.6rem">Anrechnungsstunden (je Zeile „Funktion = Stunden“)<textarea id="d-anr" style="min-height:4.5rem">${esc((dep.anrechnungen ?? []).map((a) => `${a.name} = ${String(a.std).replace(".", ",")}`).join("\n"))}</textarea></label>
-      <div class="small muted" style="margin:.6rem 0 .3rem">Zählt fürs Deputat:</div>
-      ${S.cats.filter((c) => !c.archived).map((c) => `<label class="check small"><input type="checkbox" data-depcat="${esc(c.name)}" ${(dep.kategorien ?? []).includes(c.name) ? "checked" : ""}> ${esc(c.name)}</label>`).join("")}
+      <details><summary>Welche Tätigkeiten zählen? (${(dep.kategorien ?? []).length} ausgewählt)</summary>
+      ${S.cats.filter((c) => !c.archived).map((c) => `<label class="check small"><input type="checkbox" data-depcat="${esc(c.name)}" ${(dep.kategorien ?? []).includes(c.name) ? "checked" : ""}> ${esc(c.name)}</label>`).join("")}</details>
       <div class="settings-actions"><button class="btn primary" id="d-save">Speichern</button></div>
     </div>
 
@@ -618,9 +680,10 @@ async function renderSettings() {
 
     <div class="card">
       <h3>Tätigkeiten</h3>
+      <details id="cat-details" ${S.catsOpen ? "open" : ""}><summary>${S.cats.filter((c) => !c.archived).length} Tätigkeiten bearbeiten</summary>
       ${catRows}
-      <div class="cat-row"><input type="color" id="new-color" value="#0ea5e9"><input type="text" id="new-name" placeholder="Neue Tätigkeit"><button class="btn small" id="new-cat">Hinzufügen</button></div>
-      <p class="small muted">Änderungen an Namen/Farben werden beim Verlassen des Feldes gespeichert.</p>
+      <div class="cat-row"><input type="text" id="new-name" placeholder="Neue Tätigkeit" aria-label="Name der neuen Tätigkeit"><span></span>${groupSelect("w", 'id="new-group" aria-label="Gruppe der neuen Tätigkeit"')}<button class="btn small" id="new-cat">Hinzufügen</button></div>
+      <p class="small muted">Die Gruppe bestimmt die Farbe. Änderungen werden sofort gespeichert.</p></details>
     </div>
 
     <div class="card">
@@ -689,7 +752,11 @@ async function openEntry(entry, presetDay) {
   editing = entry;
   const dlg = $("#entry-dialog");
   $("#entry-title").textContent = entry ? (entry.end_at ? "Eintrag bearbeiten" : "Laufenden Eintrag bearbeiten") : "Nachtrag";
-  $("#f-cat").innerHTML = S.cats.filter((c) => !c.archived || c.id === entry?.category_id).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+  const choices = S.cats.filter((c) => !c.archived || c.id === entry?.category_id);
+  $("#f-cat").innerHTML = Object.entries(C.GROUPS).map(([g, name]) => {
+    const list = choices.filter((c) => catGroup(c.id) === g);
+    return list.length ? `<optgroup label="${name}">${list.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</optgroup>` : "";
+  }).join("");
   const s = entry ? new Date(entry.start_at) : (() => { const d = new Date(presetDay ?? new Date()); const n = new Date(); d.setHours(n.getHours() - 1, 0, 0, 0); return d; })();
   const e = entry?.end_at ? new Date(entry.end_at) : entry ? null : new Date(s.getTime() + 3600000);
   $("#f-date").value = C.dateKey(s);
@@ -759,6 +826,7 @@ function bindView() {
   v.querySelectorAll("[data-start]").forEach((b) => b.addEventListener("click", () => startTimer(b.dataset.start)));
   v.querySelectorAll("[data-day]").forEach((b) => b.addEventListener("click", () => {
     const n = +b.dataset.day;
+    S.sel = null;
     S.day = n === 0 ? C.startOfDay(new Date()) : C.addDays(S.day, n);
     render();
   }));
@@ -768,6 +836,7 @@ function bindView() {
     render();
   }));
   v.querySelectorAll("[data-gotoday]").forEach((b) => b.addEventListener("click", () => {
+    S.sel = null;
     S.day = C.fromKey(b.dataset.gotoday);
     $('.tabbar [data-view="today"]').click();
   }));
@@ -778,13 +847,26 @@ function bindView() {
   }));
   $("#add-entry", v)?.addEventListener("click", () => openEntry(null, S.view === "today" ? S.day : null));
 
+  $("#board-band", v)?.addEventListener("click", (e) => {
+    const id = e.target.dataset?.block;
+    S.sel = id && id !== S.sel ? id : null;
+    updateBoard();
+  });
+  $("#more", v)?.addEventListener("click", (e) => {
+    S.allOpen = !S.allOpen;
+    $("#all-cats").hidden = !S.allOpen;
+    e.currentTarget.setAttribute("aria-expanded", S.allOpen);
+  });
+
   // Timer
   $("#run-stop", v)?.addEventListener("click", async () => { await finishRunning(); render(); });
   $("#run-edit", v)?.addEventListener("click", () => openEntry(S.running));
-  $("#run-ai", v)?.addEventListener("change", async (e) => {
-    const { error } = await sb.from("entries").update({ ai_assisted: e.target.checked }).eq("id", S.running.id);
+  $("#run-ai", v)?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget, on = !S.running.ai_assisted;
+    const { error } = await sb.from("entries").update({ ai_assisted: on }).eq("id", S.running.id);
     if (error) return fail(error);
-    S.running.ai_assisted = e.target.checked;
+    S.running.ai_assisted = on;
+    btn.setAttribute("aria-pressed", on);
   });
   $("#run-note", v)?.addEventListener("change", async (e) => {
     const { error } = await sb.from("entries").update({ note: e.target.value.trim() || null }).eq("id", S.running.id);
@@ -813,6 +895,13 @@ function bindView() {
   $("#s-sync", v)?.addEventListener("click", async () => {
     try { await saveSettings({ untis_ical_url: readUntisUrl() }, { untis_map: readMap() }); await syncUntis(true); } catch (e) { fail(e); }
   });
+  v.querySelectorAll("[data-group]").forEach((sel) => sel.addEventListener("change", async () => {
+    try {
+      await saveSettings({}, { gruppen: { ...(S.settings.params?.gruppen ?? {}), [sel.dataset.group]: sel.value } });
+      sel.closest(".cat-row").querySelector(".dot").style.background = catColor(sel.dataset.group);
+      toast("Gespeichert");
+    } catch (e) { fail(e); }
+  }));
   v.querySelectorAll(".cat-row[data-cat] input").forEach((inp) => inp.addEventListener("change", async () => {
     const id = inp.closest("[data-cat]").dataset.cat;
     const { error } = await sb.from("categories").update({ [inp.dataset.field]: inp.value.trim() }).eq("id", id);
@@ -825,11 +914,14 @@ function bindView() {
     if (error) return fail(error);
     await loadCats(); render();
   }));
+  $("#cat-details", v)?.addEventListener("toggle", (e) => { S.catsOpen = e.target.open; });
   $("#new-cat", v)?.addEventListener("click", async () => {
     const name = $("#new-name").value.trim();
     if (!name) return;
-    const { error } = await sb.from("categories").insert({ name, color: $("#new-color").value, sort: S.cats.length });
+    const group = $("#new-group").value;
+    const { data, error } = await sb.from("categories").insert({ name, color: GROUP_HEX[group], sort: S.cats.length }).select().single();
     if (error) return fail(error);
+    try { await saveSettings({}, { gruppen: { ...(S.settings.params?.gruppen ?? {}), [data.id]: group } }); } catch (e) { fail(e); }
     await loadCats(); render();
   });
   $("#s-csv", v)?.addEventListener("click", exportCsv);

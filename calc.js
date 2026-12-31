@@ -209,23 +209,43 @@ export function deputatBilanz(units, dep) {
   return { units, anr, regel, ist: units + anr, saldo: units + anr - regel };
 }
 
-// ---------- Farben ----------
-const luminance = (rgb) => {
-  const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
-const hexToRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-export const contrastToWhite = (hex) => 1.05 / (luminance(hexToRgb(hex)) + 0.05);
+// ---------- Tätigkeitsgruppen (vier Farben statt vieler Einzelfarben) ----------
+export const GROUPS = { b: "Unterricht", y: "Vorbereiten und korrigieren", p: "Gespräche und Konferenzen", w: "Leitung und Organisation" };
+const GROUP_RULES = [
+  ["b", /unterricht|verfügung|vertretung|aufsicht/i],
+  ["y", /vorbereitung|nachbereitung|korrektur|bewertung|fortbildung/i],
+  ["p", /konferenz|besprechung|gespräch|sitzung/i],
+];
+/** Gruppe einer Tätigkeit: eigene Auswahl (Einstellungen) vor Vorgabe aus dem Namen. */
+export function groupOf(cat, chosen = {}) {
+  if (!cat) return "w";
+  if (GROUPS[chosen?.[cat.id]]) return chosen[cat.id];
+  if (cat.is_teaching) return "b";
+  return GROUP_RULES.find(([, re]) => re.test(cat.name))?.[0] ?? "w";
+}
 
-/** Dunkelt eine Farbe nur so weit ab, dass weiße Schrift darauf lesbar ist (Kontrast mind. 4,5:1). */
-export function readableOnWhiteText(hex) {
-  if (!/^#[0-9a-f]{6}$/i.test(hex ?? "")) return "#64748b";
-  const rgb = hexToRgb(hex);
-  for (let f = 1; f > 0; f -= 0.02) {
-    const out = "#" + rgb.map((v) => Math.round(v * f).toString(16).padStart(2, "0")).join("");
-    if (contrastToWhite(out) >= 4.5) return out;
+// ---------- Vorschläge ----------
+/**
+ * Passende Tätigkeiten für einen Zeitpunkt, aus selbst erfassten Einträgen (WebUntis zählt nicht, das läuft automatisch).
+ * Einträge zur gleichen Uhrzeit (± 90 Min.) zählen, am gleichen Wochentag dreifach. Danach die häufigsten, dann die Reihenfolge der Liste.
+ * Rückgabe: { ids, basis: "zeit" | "haeufig" | "start" }
+ */
+export function suggest(history, cats, now, n = 4) {
+  const minOfDay = (d) => d.getHours() * 60 + d.getMinutes();
+  const t = minOfDay(now), near = new Map(), all = new Map();
+  const add = (m, k, v) => m.set(k, (m.get(k) ?? 0) + v);
+  for (const e of history) {
+    if (e.source === "untis" || e.status === "ausfall" || !e.end_at) continue;
+    const s = new Date(e.start_at), a = minOfDay(s), b = a + (new Date(e.end_at) - s) / MIN;
+    add(all, e.category_id, 1);
+    if (a <= t + 90 && b >= t - 90) add(near, e.category_id, s.getDay() === now.getDay() ? 3 : 1);
   }
-  return "#000000";
+  const score = (m, c) => m.get(c.id) ?? 0;
+  const ids = cats.map((c, i) => ({ c, i }))
+    .sort((x, y) => score(near, y.c) - score(near, x.c) || score(all, y.c) - score(all, x.c) || x.i - y.i)
+    .slice(0, n).map((x) => x.c.id);
+  const known = (m) => cats.some((c) => m.has(c.id));
+  return { ids, basis: known(near) ? "zeit" : known(all) ? "haeufig" : "start" };
 }
 
 // ---------- WebUntis-Link ----------

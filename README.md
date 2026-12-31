@@ -16,11 +16,13 @@ Persönliche Arbeitszeiterfassung für eine Lehrkraft (IGS, Niedersachsen). Eine
   - *Wochenmodell:* jede Woche gleich.
   - Feiertage Niedersachsen werden automatisch berechnet. Die Ferien sind in den Einstellungen pflegbar.
 - **Ansichten:**
-  - **Heute:** Timer, Tages- und Wochensaldo, Einträge
+  - **Heute:** Tagesstand in einem Satz, Tagesband, Timer, vier passende Tätigkeiten, Einträge. Gezählt wird bis jetzt; spätere WebUntis-Stunden erscheinen als „geplant“.
   - **Woche:** Kalenderraster, Ist/Soll, Tätigkeiten
   - **Trends:** Wochensäulen gegen Soll, Heatmap Wochentag × Uhrzeit, Anteile für Abend, Wochenende, Ferien und KI
 - **Deputat (Untis-Logik):** Wochenbilanz der Unterrichtsverpflichtung in 45-Minuten-Einheiten. Faktor = Minuten ÷ 45, also 40 Min. = 0,889 und 30 Min. = 0,667. Dazu kommen die Anrechnungsstunden, abgezogen wird die Regelstundenzahl (§ 3 Nds. ArbZVO-Schule).
 - **Rechenregeln & Dokumentation:** eigene Seite in der App (Einstellungen → ⓘ). Sie erklärt beide Konten, die Faktoren und die Untis-Vertretungsabrechnung und enthält eine Prüf-Checkliste. Persönliche Abrechnungen liegen nur in der Datenbank.
+- **Tätigkeitsgruppen:** vier Gruppen mit je einer Farbe. Die Zuordnung ergibt sich aus dem Namen und ist in den Einstellungen änderbar (`settings.params.gruppen`).
+- **Vorschläge:** aus den selbst erfassten Einträgen der letzten acht Wochen, nach Wochentag und Uhrzeit.
 - **CSV-Export** aller Einträge.
 
 ## Aufbau
@@ -32,6 +34,7 @@ Persönliche Arbeitszeiterfassung für eine Lehrkraft (IGS, Niedersachsen). Eine
 | `docs.js` | Seite „Rechenregeln“ (allgemeine Regeln; persönliche Werte kommen aus der Datenbank) |
 | `config.js` | Supabase-URL und *öffentlicher* Schlüssel; die Daten schützt Row Level Security |
 | `vendor/` | Supabase-Bibliothek 2.121.0, fest eingebunden (npm-Paket `@supabase/supabase-js`, Datei `dist/umd/supabase.js`) |
+| `vendor/hanken-grotesk-*` | Schrift Hanken Grotesk (SIL Open Font License), lokal eingebunden |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installierbare PWA |
 | `supabase/functions/untis-sync/` | Edge Function für den WebUntis-Abgleich |
 | `test/calc.test.mjs` | Tests: `TZ=Europe/Berlin node test/calc.test.mjs` |
