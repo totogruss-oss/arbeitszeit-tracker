@@ -183,6 +183,7 @@ li.cancelled .dot { opacity: 0.4; }
 .wg-col.ferien { background: color-mix(in srgb, var(--g-y) 14%, transparent); }
 .wg-line { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); }
 .wg-block { position: absolute; left: 2px; right: 2px; border-radius: 5px; background: var(--c); color: #16221f; font-weight: 500; font-size: 0.72rem; line-height: 1.15; padding: 1px 3px; overflow: hidden; cursor: pointer; border: 1px solid var(--bg); }
+.wg-block.plan { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--text); border: 1.5px solid var(--c); }
 .wg-block.cancelled { opacity: 0.35; text-decoration: line-through; }
 .wg-block.running { outline: 2px solid var(--accent); }
 .wg-now { position: absolute; left: 0; right: 0; border-top: 2px solid var(--bad); z-index: 3; }

@@ -291,8 +291,7 @@ function boardData() {
   const { day, entries } = S.board, now = new Date(), next = C.addDays(day, 1);
   const isToday = C.dateKey(day) === C.dateKey(now), future = day > now;
   const total = (from, to) => C.summarize(C.slice(entries, from, to)).total;
-  const until = (d) => (d < now ? d : now);
-  const done = future ? 0 : Math.round(total(day, until(next))), soll = Math.round(C.dailyTargetMinutes(day, S.settings));
+  const done = future ? 0 : Math.round(total(day, C.untilNow(next, now))), soll = Math.round(C.dailyTargetMinutes(day, S.settings));
   const k = C.dateKey(day), weekend = day.getDay() % 6 === 0;
   const free = C.holidayName(k) ?? (C.isFerien(k, C.parseFerien(S.settings.params?.ferien)) ? "Ferien" : weekend ? "Wochenende" : "");
   const t = (m) => C.fmtDur(m);
@@ -302,7 +301,7 @@ function boardData() {
     : done > soll ? `${t(done)} geschafft, ${t(done - soll)} über Soll.`
     : done === soll ? `${t(done)} geschafft. Soll erreicht.`
     : isToday ? `${t(done)} geschafft, noch ${t(soll - done)}.` : `${t(done)} von ${t(soll)} geschafft.`;
-  const ws = C.startOfWeek(day), wSoll = C.rangeTargetMinutes(ws, next, S.settings), wDone = total(ws, until(next));
+  const ws = C.startOfWeek(day), wSoll = C.rangeTargetMinutes(ws, next, S.settings), wDone = total(ws, C.untilNow(next, now));
   const label = `Woche bis ${isToday ? "heute" : fmtDate(day, { weekday: "long" })}`;
   const week = future && ws > now ? "" : wSoll ? `${label}: ${t(wDone)} von ${t(wSoll)} Stunden` : `${label}: ${t(wDone)} Stunden, kein Soll`;
   return { state, week, free, isToday, now, next };
@@ -405,8 +404,8 @@ async function renderWeek() {
   setTitle(`KW ${C.isoWeek(ws)}`, `${fmtDate(ws, { day: "numeric", month: "short" })} – ${fmtDate(C.addDays(ws, 6), { day: "numeric", month: "short", year: "numeric" })}`);
   const entries = await fetchEntries(ws, we);
   const now = new Date();
-  const segsWeek = C.slice(entries, ws, we);
-  const sum = C.summarize(segsWeek);
+  const sum = C.summarize(C.slice(entries, ws, C.untilNow(we, now)));
+  const planned = C.summarize(C.slice(entries, ws > now ? ws : now, we)).total;
   const soll = C.rangeTargetMinutes(ws, we, S.settings);
   const ferien = C.parseFerien(S.settings.params?.ferien);
 
@@ -423,7 +422,7 @@ async function renderWeek() {
   let heads = '<div class="wg-head"></div>', cols = "";
   for (let i = 0; i < 7; i++) {
     const d = C.addDays(ws, i), n = C.addDays(d, 1), k = C.dateKey(d);
-    const dm = C.summarize(C.slice(entries, d, n)).total;
+    const dm = C.summarize(C.slice(entries, d, C.untilNow(n, now))).total;
     const hol = C.holidayName(k), fer = C.isFerien(k, ferien);
     heads += `<div class="wg-head ${k === C.dateKey(now) ? "today" : ""}" data-gotoday="${k}" style="cursor:pointer"><b>${WD[i]} ${d.getDate()}.</b><span class="h">${dm ? C.fmtDur(dm) : "–"}</span>${hol ? `<div class="small" title="${esc(hol)}">Feiertag</div>` : fer ? '<div class="small">Ferien</div>' : ""}</div>`;
     const items = entries.map((ent) => {
@@ -437,7 +436,7 @@ async function renderWeek() {
       const ent = it.ent;
       const top = ((it.s - d) / 3600000 - h0) * PX, height = Math.max(((it.end - it.s) / 3600000) * PX, 14);
       const w = 100 / it.lanes;
-      blocks += `<div class="wg-block ${ent.status === "ausfall" ? "cancelled" : ""} ${!ent.end_at ? "running" : ""}" data-entry="${ent.id}"
+      blocks += `<div class="wg-block ${ent.status === "ausfall" ? "cancelled" : ""} ${!ent.end_at ? "running" : ""} ${new Date(ent.start_at) > now ? "plan" : ""}" data-entry="${ent.id}"
         style="top:${top}px;height:${height}px;left:calc(${it.lane * w}% + 2px);width:calc(${w}% - 4px);right:auto;--c:${catColor(ent.category_id)}"
         title="${esc(catName(ent.category_id))} ${hm(new Date(it.s))}–${hm(new Date(it.end))}">${nameHtml(ent.untis_subject || catName(ent.category_id))}${ent.ai_assisted ? " ✦" : ""}</div>`;
     }
@@ -474,7 +473,7 @@ async function renderWeek() {
           <div><div class="muted small">Saldo</div><div class="big ${saldo >= 0 ? "saldo-pos" : "saldo-neg"}">${C.fmtDur(saldo, true)}</div></div>
         </div>
         <div class="progress"><div class="${sum.total > soll ? "over" : ""}" style="width:${pct}%"></div></div>
-        <div class="small muted" style="margin-top:.6rem">davon mit KI: ${C.fmtDur(sum.ai)} · Unterricht ${C.fmtDur(uM)}${vM ? ` · Vor-/Nachbereitung ${C.fmtDur(vM)} (${(vM / Math.max(uM, 1)).toLocaleString("de-DE", { maximumFractionDigits: 2 })} je Unterrichtsstunde)` : ""}</div>
+        <div class="small muted" style="margin-top:.6rem">${planned ? `Noch geplant: ${C.fmtDur(planned)} Stunden<br>` : ""}davon mit KI: ${C.fmtDur(sum.ai)} · Unterricht ${C.fmtDur(uM)}${vM ? ` · Vor-/Nachbereitung ${C.fmtDur(vM)} (${(vM / Math.max(uM, 1)).toLocaleString("de-DE", { maximumFractionDigits: 2 })} je Unterrichtsstunde)` : ""}</div>
       </div>
       <div class="card">
         ${sum.total ? `<div class="stackbar">${bar}</div><table class="simple" style="margin-top:.6rem">${rows}</table>` : '<p class="muted">Noch keine Zeiten in dieser Woche.</p>'}
@@ -522,7 +521,7 @@ async function renderTrends() {
   const weeks = [];
   for (let w = new Date(from); w < to; w = C.addDays(w, 7)) {
     const we = C.addDays(w, 7);
-    const segs = C.slice(entries, w, we);
+    const segs = C.slice(entries, w, C.untilNow(we, now));
     const isCur = C.dateKey(w) === C.dateKey(thisWeek);
     const soll = C.rangeTargetMinutes(w, isCur ? C.addDays(C.startOfDay(now), 1) : we, S.settings);
     const ferienDays = [0, 1, 2, 3, 4].filter((i) => C.isFerien(C.dateKey(C.addDays(w, i)), ferien)).length;

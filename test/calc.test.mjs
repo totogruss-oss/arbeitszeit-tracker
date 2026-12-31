@@ -97,3 +97,15 @@ console.log("Deputat-Tests bestanden ✔");
   assert.equal(C.suggest([e(1, 16, "weg")], cats, now).basis, "start"); // ausgeblendete Tätigkeit zählt nicht
 }
 console.log("Gruppen- und Vorschlags-Tests bestanden ✔");
+
+// Gezählt wird nur bis jetzt: laufende Stunde anteilig, spätere gar nicht, vergangene ganz
+{
+  const at = (day, h, m = 0) => new Date(2026, 11, day, h, m);
+  const lesson = (day, h) => ({ start_at: at(day, h).toISOString(), end_at: at(day, h + 1).toISOString(), category_id: "u", source: "untis", status: "ok" });
+  const week = [lesson(2, 8), lesson(3, 10), lesson(4, 8)], from = at(1, 0), to = at(7, 0);
+  const total = (now) => C.summarize(C.slice(week, from, C.untilNow(to, now))).total;
+  assert.equal(total(at(3, 10, 20)), 80); // Mi ganz + 20 Min. vom Do
+  assert.equal(total(at(20, 0)), 180);    // abgeschlossene Woche unverändert
+  assert.equal(C.summarize(C.slice(week, from, C.untilNow(to, new Date(2026, 10, 1)))).total, 0); // künftige Woche
+}
+console.log("Tests „bis jetzt“ bestanden ✔");

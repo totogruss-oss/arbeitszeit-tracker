@@ -10,13 +10,14 @@ Persönliche Arbeitszeiterfassung für eine Lehrkraft (IGS, Niedersachsen). Eine
   - Fehlt eine Stunde im Feed, wird sie als *Ausfall* markiert und zählt nicht.
   - Bearbeitete Stunden werden nicht mehr überschrieben.
   - Ältere Wochen bleiben eingefroren.
+- **Gezählt wird bis jetzt:** in allen Ansichten. Spätere WebUntis-Stunden gelten als „geplant“. Das Deputat rechnet weiterhin mit der ganzen Woche.
 - **Jede Minute zählt einmal:** Überlappende Einträge werden zerlegt. Unterricht aus WebUntis hat Vorrang, sonst der später begonnene Eintrag.
 - **Soll:**
   - *Jahresmodell:* Jahresarbeitszeit verteilt auf die Schultage; Ferien haben Soll 0.
   - *Wochenmodell:* jede Woche gleich.
   - Feiertage Niedersachsen werden automatisch berechnet. Die Ferien sind in den Einstellungen pflegbar.
 - **Ansichten:**
-  - **Heute:** Tagesstand in einem Satz, Tagesband, Timer, vier passende Tätigkeiten, Einträge. Gezählt wird bis jetzt; spätere WebUntis-Stunden erscheinen als „geplant“.
+  - **Heute:** Tagesstand in einem Satz, Tagesband, Timer, vier passende Tätigkeiten, Einträge.
   - **Woche:** Kalenderraster, Ist/Soll, Tätigkeiten
   - **Trends:** Wochensäulen gegen Soll, Heatmap Wochentag × Uhrzeit, Anteile für Abend, Wochenende, Ferien und KI
 - **Deputat (Untis-Logik):** Wochenbilanz der Unterrichtsverpflichtung in 45-Minuten-Einheiten. Faktor = Minuten ÷ 45, also 40 Min. = 0,889 und 30 Min. = 0,667. Dazu kommen die Anrechnungsstunden, abgezogen wird die Regelstundenzahl (§ 3 Nds. ArbZVO-Schule).

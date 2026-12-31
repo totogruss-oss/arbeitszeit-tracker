@@ -145,6 +145,9 @@ export function slice(entries, from, to, now = new Date()) {
   return segs;
 }
 
+// Ende der Zählung: höchstens bis jetzt. Spätere WebUntis-Stunden sind geplant, aber noch nicht geleistet.
+export const untilNow = (to, now = new Date()) => (to < now ? to : now);
+
 export function summarize(segs) {
   const byCat = new Map();
   let total = 0, ai = 0;
